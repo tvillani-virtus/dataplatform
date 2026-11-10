@@ -1,0 +1,32 @@
+output "databricks_workspace_url" {
+  value = "https://${azurerm_databricks_workspace.this.workspace_url}"
+}
+
+output "databricks_workspace_id" {
+  description = "Numeric workspace ID (used by Databricks account-level settings)."
+  value       = azurerm_databricks_workspace.this.workspace_id
+}
+
+output "databricks_workspace_resource_id" {
+  value = azurerm_databricks_workspace.this.id
+}
+
+output "access_connector_id" {
+  value = azurerm_databricks_access_connector.this.id
+}
+
+output "lake_storage_account_name" {
+  value = azurerm_storage_account.lake.name
+}
+
+output "lake_storage_account_id" {
+  value = azurerm_storage_account.lake.id
+}
+
+output "key_vault_uri" {
+  value = azurerm_key_vault.this.vault_uri
+}
+
+output "key_vault_id" {
+  value = azurerm_key_vault.this.id
+}

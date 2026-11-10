@@ -1,0 +1,83 @@
+# DISABLED (not a .tf file, so Terraform ignores it).
+# The Terraform Databricks provider is blocked on VIRTUS laptops by a Defender
+# Attack Surface Reduction rule (01443614-cd74-433a-b99e-2ecdc07bfc25), so these
+# objects are created by scripts/setup-unity-catalog.ps1 instead. Once IT allows
+# the provider: rename to .tf, add the databricks provider to versions.tf, and
+# import the existing objects.
+#
+# Unity Catalog objects in the dev workspace.
+#
+# Authentication: no personal access token. The provider uses the same Azure
+# sign-in as Terraform (az login locally, or the service principal's ARM_*
+# variables set by scripts/connect-sp.ps1).
+
+provider "databricks" {
+  host                        = module.platform.databricks_workspace_url
+  azure_workspace_resource_id = module.platform.databricks_workspace_resource_id
+}
+
+locals {
+  databricks_admin_group_name = "Data Platform (Development) - Databricks Administrators"
+  data_engineers_group_name   = "Data Platform (Development) - Data Engineers"
+  lakehouse_url               = "abfss://lakehouse@${module.platform.lake_storage_account_name}.dfs.core.windows.net/"
+}
+
+# The lakehouse container itself comes from the platform module (lake_containers).
+
+# Lets Unity Catalog use the access connector's managed identity, which has
+# Storage Blob Data Contributor on the data lake (modules/platform).
+resource "databricks_storage_credential" "lakehouse" {
+  name    = "sc_lakehouse_${var.environment}"
+  comment = "Access connector for the ${var.environment} data lake. Managed by Terraform."
+
+  azure_managed_identity {
+    access_connector_id = module.platform.access_connector_id
+  }
+}
+
+resource "databricks_external_location" "lakehouse" {
+  name            = "el_lakehouse_${var.environment}"
+  url             = local.lakehouse_url
+  credential_name = databricks_storage_credential.lakehouse.name
+  comment         = "lakehouse container in ${module.platform.lake_storage_account_name}. Managed by Terraform."
+}
+
+resource "databricks_catalog" "lakehouse" {
+  name         = "virtus_lakehouse_${var.environment}"
+  storage_root = databricks_external_location.lakehouse.url
+  comment      = "VIRTUS lakehouse (${var.environment}). Managed by Terraform."
+}
+
+# --- Permissions: the Databricks administrators group gets full control ---
+
+resource "databricks_grants" "storage_credential" {
+  storage_credential = databricks_storage_credential.lakehouse.id
+
+  grant {
+    principal  = local.databricks_admin_group_name
+    privileges = ["ALL_PRIVILEGES"]
+  }
+}
+
+resource "databricks_grants" "external_location" {
+  external_location = databricks_external_location.lakehouse.id
+
+  grant {
+    principal  = local.databricks_admin_group_name
+    privileges = ["ALL_PRIVILEGES"]
+  }
+}
+
+resource "databricks_grants" "catalog" {
+  catalog = databricks_catalog.lakehouse.name
+
+  grant {
+    principal  = local.databricks_admin_group_name
+    privileges = ["ALL_PRIVILEGES"]
+  }
+
+  grant {
+    principal  = local.data_engineers_group_name
+    privileges = ["ALL_PRIVILEGES"]
+  }
+}
