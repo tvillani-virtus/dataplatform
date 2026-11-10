@@ -56,9 +56,11 @@ function Write-Step($msg) { Write-Host "`n=== $msg" -ForegroundColor Cyan }
 # Runs the Databricks CLI; returns parsed JSON, or $null if the object doesn't exist.
 function Invoke-Dbx {
     param([string[]] $Arguments, [switch] $AllowNotFound)
-    $out = & databricks @Arguments -o json 2>&1
+    # stderr kept apart, so CLI notices/warnings can't break the JSON
+    $errFile = Join-Path $workDir 'stderr.txt'
+    $out = & databricks @Arguments -o json 2>$errFile
     if ($LASTEXITCODE -ne 0) {
-        $text = ($out | Out-String)
+        $text = ($out | Out-String) + (Get-Content -Raw -Path $errFile -ErrorAction SilentlyContinue)
         if ($AllowNotFound -and $text -match 'does not exist|NOT_FOUND|RESOURCE_DOES_NOT_EXIST') { return $null }
         throw "databricks $($Arguments[0..1] -join ' ') failed:`n$text"
     }
