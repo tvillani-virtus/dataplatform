@@ -19,7 +19,7 @@ and ask Tommaso; don't work around it.**
 | Data lake (ADLS Gen2) | `muksstvrtdpdevlake001` | `stdatalakedevuksouth` |
 | Zerobus landing storage | (none: Zerobus wrote into the lake) | `stlandingdevuksouth` |
 | Key Vault | `muks-kv-vrtdp-dev-001` | `kv-central-dev-uksouth` (all 24 secrets copied, same names) |
-| Secret scope | `dbk_secret_scope` (backed by the old Key Vault) | **not created yet**, see section 6 |
+| Secret scope | `dbk_secret_scope` (backed by the old Key Vault) | `dbk_secret_scope` (same name, backed by the new Key Vault), see section 6 |
 | Classic compute outbound IP (NAT) | `172.167.86.150` | `40.120.51.7` |
 | Serverless network config (NCC) | `muks-ncc-vrtdp-dev-001` | `ncc-central-dev-uksouth` (private endpoints to the lake and the landing storage) |
 | Enhanced Security and Compliance | off | **on**: compliance security profile (no standard), enhanced security monitoring, automatic cluster update |
@@ -166,10 +166,14 @@ The compliance security profile and the workspace policies mean:
   principal. The `DatabricksServicePrincipalOAuth` secret works in the new
   workspace (OAuth secrets are account-level); **`DatabricksServicePrincipalPAT`
   does not** (a PAT only works in the workspace that issued it).
-- Key Vault-backed secret scope: **not created yet** in the new workspace. The
-  plan is the same name, `dbk_secret_scope`, backed by `kv-central-dev-uksouth`,
-  so `dbutils.secrets.get("dbk_secret_scope", "<name>")` keeps working. Confirm
-  with Tommaso before relying on it.
+- Key Vault-backed secret scope: **`dbk_secret_scope`**, same name as before,
+  backed by `kv-central-dev-uksouth`, so
+  `dbutils.secrets.get("dbk_secret_scope", "<name>")` keeps working with the
+  same 24 secret names. Access: Data Engineers MANAGE, `sp-databricks-dev-uksouth`
+  READ, admins. Unlike the old scope, the `users` group has no access, so a job
+  must run as an engineer or the service principal to read secrets. New or
+  changed secrets go into the Key Vault (Data Engineers are Key Vault Secrets
+  Officers), not through the Databricks CLI.
 - Never print or log secret or token values.
 
 ## 7. Don't
