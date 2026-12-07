@@ -1,8 +1,10 @@
 locals {
-  # Naming: <prefix>-<type>-<workload>-<purpose>-001, e.g. muks-vnet-vrtdp-dev-central-001.
-  # Storage accounts can't contain hyphens: muksstvrtdpdevlake001.
-  prefix   = "m${var.location_short}" # m + region, e.g. muks
-  workload = "vrtdp-${var.environment}"
+  # Naming (VIRTUS convention): <type>-<purpose>-<environment>-<location>,
+  # e.g. vnet-central-dev-uksouth. Storage accounts can't contain hyphens:
+  # st<purpose><environment><location>, e.g. stdatalakedevuksouth.
+  # Child resources add a suffix to their parent's name, e.g. ng-central-dev-uksouth-pip.
+  name_suffix         = "${var.environment}-${var.location}"
+  name_suffix_compact = "${var.environment}${var.location}"
 
   tags = merge(var.tags, {
     environment = var.environment
@@ -28,20 +30,20 @@ locals {
 # Everything for this environment lives in one resource group.
 # (Azure adds the Databricks managed resource group and NetworkWatcherRG itself.)
 resource "azurerm_resource_group" "central" {
-  name     = "${local.prefix}-${local.workload}-central-001"
+  name     = "rg-central-${local.name_suffix}"
   location = var.location
   tags     = local.tags
 }
 
 # Full data access (read, write, delete, manage access) to every storage
-# account and container in this subscription, including ones created later.
-# Subscription Owner alone only manages storage accounts, not their data.
-data "azurerm_subscription" "current" {}
-
+# account in this environment's resource group, including ones created later.
+# Owner/Contributor alone only manage storage accounts, not their data.
+# Scoped to the resource group, not the subscription, so environments that
+# share a subscription don't collide (and for least privilege).
 resource "azurerm_role_assignment" "storage_data_owner" {
   for_each = toset(var.storage_data_owner_object_ids)
 
-  scope                = data.azurerm_subscription.current.id
+  scope                = azurerm_resource_group.central.id
   role_definition_name = "Storage Blob Data Owner"
   principal_id         = each.value
 }
@@ -54,8 +56,7 @@ module "allowed_ips" {
 module "network" {
   source = "../../modules/network"
 
-  prefix                       = local.prefix
-  workload                     = local.workload
+  name_suffix                  = local.name_suffix
   location                     = var.location
   resource_group_name          = azurerm_resource_group.central.name
   address_space                = var.address_space
@@ -67,21 +68,29 @@ module "network" {
 module "platform" {
   source = "../../modules/platform"
 
-  prefix              = local.prefix
-  workload            = local.workload
+  name_suffix         = local.name_suffix
   resource_group_name = azurerm_resource_group.central.name
   resource_group_id   = azurerm_resource_group.central.id
   location            = var.location
   tags                = local.tags
 
-  lake_storage_account_name = "${local.prefix}stvrtdp${var.environment}lake001"
-  key_vault_name            = "${local.prefix}-kv-${local.workload}-001"
+  # Globally unique names (checked free on 2026-12-07).
+  lake_storage_account_name            = "stdatalake${local.name_suffix_compact}"
+  key_vault_name                       = "kv-central-${local.name_suffix}"
+  databricks_root_storage_account_name = "stdbwcentral${local.name_suffix_compact}"
+  landing_storage_account_name         = "stlanding${local.name_suffix_compact}"
 
-  allowed_cidrs            = module.allowed_ips.cidrs
-  allowed_storage_ip_rules = module.allowed_ips.storage_ip_rules
+  landing_network_default_action = var.landing_network_default_action
+
+  allowed_cidrs            = concat(module.allowed_ips.cidrs, [for ip in var.temporary_allowed_ips : "${ip}/32"])
+  allowed_storage_ip_rules = concat(module.allowed_ips.storage_ip_rules, var.temporary_allowed_ips)
   admin_object_ids         = var.platform_admin_object_ids
 
+  key_vault_secrets_officer_object_ids = var.key_vault_secrets_officer_object_ids
+  databricks_first_party_object_id     = var.databricks_first_party_object_id
+
   databricks_admin_group_object_ids = var.databricks_admin_group_object_ids
+  databricks_enhanced_security      = var.databricks_enhanced_security
 
   vnet_id                    = module.network.vnet_id
   private_endpoint_subnet_id = module.network.private_endpoint_subnet_id

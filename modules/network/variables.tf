@@ -1,10 +1,5 @@
-variable "prefix" {
-  description = "Company + region prefix used at the start of every name, e.g. muks."
-  type        = string
-}
-
-variable "workload" {
-  description = "Workload + environment part of names, e.g. vrtdp-dev."
+variable "name_suffix" {
+  description = "<environment>-<location> at the end of every name, e.g. dev-uksouth."
   type        = string
 }
 

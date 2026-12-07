@@ -21,17 +21,24 @@
   whole data lake).
 
   Safe to re-run: existing objects are left as they are; grants are added
-  (never removed). Sign-in works the same way as setup-unity-catalog.ps1.
+  (never removed). Stops if an existing external location or catalog points at
+  a different storage account (usually a missing -NameSuffix). Sign-in works
+  the same way as setup-unity-catalog.ps1.
+
+  -NameSuffix: same value as for setup-unity-catalog.ps1 (e.g. _new while the
+  old dev platform still owns the plain names). Added to the credential it
+  uses, the external location and the default catalog name.
 
 .EXAMPLE
   .\scripts\setup-ai-catalog.ps1 -Environment dev
   .\scripts\setup-ai-catalog.ps1 -Environment test
 #>
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess)]
 param(
     [Parameter(Mandatory)] [ValidateSet('dev', 'test', 'prod')] [string] $Environment,
     [string] $CatalogName, # default: virtus_ai_service (dev), virtus_ai_service_<env> (test/prod)
     [string] $TokenFile, # optional: without it, your az login is used
+    [ValidatePattern('^(_[a-z0-9]+)?$')] [string] $NameSuffix = '', # e.g. _new
     [string] $Container = 'ai-service',
     [string] $AdminGroup,
     [string] $EngineersGroup
@@ -40,19 +47,20 @@ param(
 $ErrorActionPreference = 'Stop'
 $envLabel = @{ dev = 'Development'; test = 'Test'; prod = 'Production' }[$Environment]
 # Catalog names are unique across the whole metastore, which test and prod share with dev.
-if (-not $CatalogName) { $CatalogName = if ($Environment -eq 'dev') { 'virtus_ai_service' } else { "virtus_ai_service_$Environment" } }
+if (-not $CatalogName) { $CatalogName = $(if ($Environment -eq 'dev') { 'virtus_ai_service' } else { "virtus_ai_service_$Environment" }) + $NameSuffix }
 if (-not $AdminGroup)     { $AdminGroup     = "Data Platform ($envLabel) - Databricks Administrators" }
 if (-not $EngineersGroup) { $EngineersGroup = "Data Platform ($envLabel) - Data Engineers" }
 
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $tfDir    = Join-Path $repoRoot "envs/$Environment"
 $workDir  = Join-Path ([IO.Path]::GetTempPath()) "ai-setup-$([guid]::NewGuid())"
-New-Item -ItemType Directory -Path $workDir | Out-Null
+New-Item -ItemType Directory -Path $workDir -WhatIf:$false | Out-Null
 
 function Write-Step($msg) { Write-Host "`n=== $msg" -ForegroundColor Cyan }
 
 function Invoke-Dbx {
     param([string[]] $Arguments, [switch] $AllowNotFound)
+    $WhatIfPreference = $false # internal temp files and CLI reads are never "what if"
     # stderr kept apart, so CLI notices/warnings can't break the JSON
     $errFile = Join-Path $workDir 'stderr.txt'
     $out = & databricks @Arguments -o json 2>$errFile
@@ -66,7 +74,7 @@ function Invoke-Dbx {
 
 function Write-JsonFile($name, $object) {
     $path = Join-Path $workDir $name
-    $object | ConvertTo-Json -Depth 10 | Set-Content -Path $path -Encoding utf8
+    $object | ConvertTo-Json -Depth 10 | Set-Content -Path $path -Encoding utf8 -WhatIf:$false
     return "@$path"
 }
 
@@ -77,8 +85,8 @@ try {
     $lakeAccount  = $tf.lake_storage_account_name.value
     if (-not ($workspaceUrl -and $lakeAccount)) { throw 'Missing Terraform outputs; run terraform init/apply in envs/<env> first.' }
 
-    $credentialName = "sc_lakehouse_$Environment"
-    $locationName   = "el_ai_$Environment"
+    $credentialName = "sc_lakehouse_$Environment$NameSuffix"
+    $locationName   = "el_ai_$Environment$NameSuffix"
     $containerUrl   = "abfss://$Container@$lakeAccount.dfs.core.windows.net/"
     Write-Host "Workspace:         $workspaceUrl"
     Write-Host "External location: $locationName -> $containerUrl"
@@ -91,21 +99,26 @@ try {
         $env:DATABRICKS_AUTH_TYPE = 'pat'
     }
     else {
-        Remove-Item Env:DATABRICKS_TOKEN -ErrorAction SilentlyContinue
+        Remove-Item Env:DATABRICKS_TOKEN -ErrorAction SilentlyContinue -WhatIf:$false
         $env:DATABRICKS_AUTH_TYPE = 'azure-cli'
     }
     $me = Invoke-Dbx @('current-user', 'me')
     Write-Host "Signed in to Databricks as $($me.userName)"
 
     if (-not (Invoke-Dbx @('storage-credentials', 'get', $credentialName) -AllowNotFound)) {
-        throw "Storage credential $credentialName not found; run setup-unity-catalog.ps1 first."
+        if (-not $WhatIfPreference) { throw "Storage credential $credentialName not found; run setup-unity-catalog.ps1 first." }
+        Write-Warning "Storage credential $credentialName doesn't exist yet (setup-unity-catalog.ps1 creates it)."
     }
 
     Write-Step "External location $locationName"
-    if (Invoke-Dbx @('external-locations', 'get', $locationName) -AllowNotFound) {
+    $location = Invoke-Dbx @('external-locations', 'get', $locationName) -AllowNotFound
+    if ($location) {
+        if ($location.url.TrimEnd('/') -ne $containerUrl.TrimEnd('/')) {
+            throw "$locationName already exists but points at $($location.url), not $containerUrl. Wrong -NameSuffix?"
+        }
         Write-Host 'Already exists - left unchanged.'
     }
-    else {
+    elseif ($PSCmdlet.ShouldProcess($locationName, "Create external location -> $containerUrl")) {
         $json = Write-JsonFile 'location.json' @{
             name            = $locationName
             url             = $containerUrl
@@ -119,9 +132,12 @@ try {
     Write-Step "Catalog $CatalogName"
     $catalog = Invoke-Dbx @('catalogs', 'get', $CatalogName) -AllowNotFound
     if ($catalog) {
+        if ($catalog.storage_root.TrimEnd('/') -ne $containerUrl.TrimEnd('/')) {
+            throw "$CatalogName already exists but its managed storage is $($catalog.storage_root), not $containerUrl. Wrong -NameSuffix?"
+        }
         Write-Host "Already exists - left unchanged (managed storage: $($catalog.storage_root))."
     }
-    else {
+    elseif ($PSCmdlet.ShouldProcess($CatalogName, "Create catalog with managed storage $containerUrl")) {
         $json = Write-JsonFile 'catalog.json' @{
             name         = $CatalogName
             storage_root = $containerUrl
@@ -138,18 +154,21 @@ try {
     )
     foreach ($g in $grants) {
         Write-Step "Grant $($g.privileges -join ', ') on $($g.type) $($g.name) to '$($g.principal)'"
+        if (-not $PSCmdlet.ShouldProcess("$($g.type) $($g.name)", "Grant $($g.privileges -join ', ') to '$($g.principal)'")) { continue }
         $json = Write-JsonFile 'grant.json' @{ changes = @(@{ principal = $g.principal; add = $g.privileges }) }
         Invoke-Dbx @('grants', 'update', $g.type, $g.name, '--json', $json) | Out-Null
         Write-Host 'Done.'
     }
 
-    Write-Step 'Effective permissions on the catalog'
-    (Invoke-Dbx @('grants', 'get', 'catalog', $CatalogName)).privilege_assignments |
-        ForEach-Object { '{0,-60} {1}' -f $_.principal, ($_.privileges -join ', ') }
+    if (Invoke-Dbx @('catalogs', 'get', $CatalogName) -AllowNotFound) {
+        Write-Step 'Effective permissions on the catalog'
+        (Invoke-Dbx @('grants', 'get', 'catalog', $CatalogName)).privilege_assignments |
+            ForEach-Object { '{0,-60} {1}' -f $_.principal, ($_.privileges -join ', ') }
+    }
 
     Write-Host "`nAll done." -ForegroundColor Green
 }
 finally {
-    Remove-Item Env:DATABRICKS_TOKEN, Env:DATABRICKS_AUTH_TYPE, Env:DATABRICKS_HOST -ErrorAction SilentlyContinue
-    Remove-Item -Recurse -Force $workDir -ErrorAction SilentlyContinue
+    Remove-Item Env:DATABRICKS_TOKEN, Env:DATABRICKS_AUTH_TYPE, Env:DATABRICKS_HOST -ErrorAction SilentlyContinue -WhatIf:$false
+    Remove-Item -Recurse -Force $workDir -ErrorAction SilentlyContinue -WhatIf:$false
 }

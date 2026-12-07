@@ -65,6 +65,69 @@ resource "azurerm_storage_container" "lake" {
 }
 
 # =====================================================================
+# Landing storage (Zerobus Ingest only)
+# =====================================================================
+
+# Zerobus Ingest can't write to storage secured through a private endpoint
+# and only writes managed tables, so its tables live in this separate account
+# and the main lake keeps its deny-by-default firewall. Pipelines copy the
+# data on into the lake. Nothing else goes in here.
+# Same hardening as the lake (Entra ID only, no shared keys, no public blobs),
+# but its firewall default is a variable: Zerobus needs it open until
+# Databricks confirms another way in (e.g. a network security perimeter).
+resource "azurerm_storage_account" "landing" {
+  name                            = var.landing_storage_account_name
+  resource_group_name             = var.resource_group_name
+  location                        = var.location
+  account_kind                    = "StorageV2"
+  account_tier                    = "Standard"
+  account_replication_type        = var.lake_replication_type
+  is_hns_enabled                  = true
+  min_tls_version                 = "TLS1_2"
+  shared_access_key_enabled       = false
+  default_to_oauth_authentication = true
+  allow_nested_items_to_be_public = false
+  local_user_enabled              = false
+  public_network_access_enabled   = true
+
+  network_rules {
+    default_action = var.landing_network_default_action
+    bypass         = ["AzureServices"]
+    ip_rules       = var.allowed_storage_ip_rules
+
+    private_link_access {
+      endpoint_resource_id = azurerm_databricks_access_connector.this.id
+    }
+  }
+
+  blob_properties {
+    delete_retention_policy {
+      days = 7
+    }
+
+    container_delete_retention_policy {
+      days = 7
+    }
+  }
+
+  tags = var.tags
+
+  lifecycle {
+    # As for the lake: Defender for Cloud adds its own rule here.
+    ignore_changes = [network_rules[0].private_link_access]
+  }
+}
+
+#   zerobus - managed storage of the landing catalog (Zerobus target tables)
+resource "azurerm_storage_container" "landing" {
+  for_each = toset(var.landing_containers)
+
+  name                  = each.value
+  storage_account_id    = azurerm_storage_account.landing.id
+  container_access_type = "private"
+}
+
+# =====================================================================
 # Key Vault
 # =====================================================================
 
@@ -94,7 +157,7 @@ resource "azurerm_key_vault" "this" {
 
 # Managed identity Unity Catalog uses to read/write the data lake.
 resource "azurerm_databricks_access_connector" "this" {
-  name                = "${var.prefix}-dbac-${var.workload}-001"
+  name                = "dbac-central-${var.name_suffix}"
   resource_group_name = var.resource_group_name
   location            = var.location
 
@@ -111,12 +174,18 @@ resource "azurerm_role_assignment" "connector_lake" {
   principal_id         = azurerm_databricks_access_connector.this.identity[0].principal_id
 }
 
+resource "azurerm_role_assignment" "connector_landing" {
+  scope                = azurerm_storage_account.landing.id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = azurerm_databricks_access_connector.this.identity[0].principal_id
+}
+
 resource "azurerm_databricks_workspace" "this" {
-  name                        = "${var.prefix}-dbw-${var.workload}-central-001"
+  name                        = "dbw-central-${var.name_suffix}"
   resource_group_name         = var.resource_group_name
   location                    = var.location
   sku                         = "premium"
-  managed_resource_group_name = "${var.prefix}-${var.workload}-dbwmanaged-001" # created and locked by Azure
+  managed_resource_group_name = "rg-dbwmanaged-${var.name_suffix}" # created and locked by Azure
 
   # Web UI/API reachable over the internet (to be limited to VIRTUS IPs with
   # a workspace IP access list); cluster <-> control plane traffic goes
@@ -131,6 +200,28 @@ resource "azurerm_databricks_workspace" "this" {
     private_subnet_name                                  = var.databricks_network.container_subnet_name
     public_subnet_network_security_group_association_id  = var.databricks_network.host_nsg_association_id
     private_subnet_network_security_group_association_id = var.databricks_network.container_nsg_association_id
+
+    # Workspace's own storage account, in the managed resource group (Azure
+    # would otherwise name it dbstorage<random>).
+    storage_account_name = var.databricks_root_storage_account_name
+  }
+
+  # Enhanced Security and Compliance add-on (see the variable for details).
+  # Cluster VM sizes must support Azure virtual network encryption when the
+  # compliance security profile is on: the cluster policies enforce that.
+  dynamic "enhanced_security_compliance" {
+    for_each = anytrue([
+      var.databricks_enhanced_security.compliance_security_profile,
+      var.databricks_enhanced_security.enhanced_security_monitoring,
+      var.databricks_enhanced_security.automatic_cluster_update,
+    ]) ? [var.databricks_enhanced_security] : []
+
+    content {
+      compliance_security_profile_enabled   = enhanced_security_compliance.value.compliance_security_profile
+      compliance_security_profile_standards = length(enhanced_security_compliance.value.compliance_standards) > 0 ? enhanced_security_compliance.value.compliance_standards : null
+      enhanced_security_monitoring_enabled  = enhanced_security_compliance.value.enhanced_security_monitoring
+      automatic_cluster_update_enabled      = enhanced_security_compliance.value.automatic_cluster_update
+    }
   }
 
   tags = var.tags
@@ -151,24 +242,44 @@ resource "time_sleep" "workspace_ready" {
 # Private endpoints
 # =====================================================================
 
+# Named after the resource they connect to: <resource>[-<service>]-pep, with
+# the network interface <endpoint>-nic.
 locals {
   private_endpoints = {
     lakedfs = {
+      name        = "${var.lake_storage_account_name}-dfs-pep"
       resource_id = azurerm_storage_account.lake.id
       subresource = "dfs"
       dns_zone    = "privatelink.dfs.core.windows.net"
     }
     lakeblob = {
+      name        = "${var.lake_storage_account_name}-blob-pep"
       resource_id = azurerm_storage_account.lake.id
       subresource = "blob"
       dns_zone    = "privatelink.blob.core.windows.net"
     }
+    # Classic compute reaches the landing account privately too (Zerobus
+    # itself doesn't use these).
+    landingdfs = {
+      name        = "${var.landing_storage_account_name}-dfs-pep"
+      resource_id = azurerm_storage_account.landing.id
+      subresource = "dfs"
+      dns_zone    = "privatelink.dfs.core.windows.net"
+    }
+    landingblob = {
+      name        = "${var.landing_storage_account_name}-blob-pep"
+      resource_id = azurerm_storage_account.landing.id
+      subresource = "blob"
+      dns_zone    = "privatelink.blob.core.windows.net"
+    }
     kv = {
+      name        = "${var.key_vault_name}-pep"
       resource_id = azurerm_key_vault.this.id
       subresource = "vault"
       dns_zone    = "privatelink.vaultcore.azure.net"
     }
     dbwbackend = {
+      name        = "${azurerm_databricks_workspace.this.name}-pep"
       resource_id = time_sleep.workspace_ready.triggers["workspace_id"]
       subresource = "databricks_ui_api"
       dns_zone    = "privatelink.azuredatabricks.net"
@@ -179,14 +290,14 @@ locals {
 resource "azurerm_private_endpoint" "this" {
   for_each = local.private_endpoints
 
-  name                          = "${var.prefix}-pep-${var.workload}-${each.key}-001"
+  name                          = each.value.name
   resource_group_name           = var.resource_group_name
   location                      = var.location
   subnet_id                     = var.private_endpoint_subnet_id
-  custom_network_interface_name = "${var.prefix}-nic-${var.workload}-pep${each.key}-001"
+  custom_network_interface_name = "${each.value.name}-nic"
 
   private_service_connection {
-    name                           = "${var.prefix}-psc-${var.workload}-${each.key}-001"
+    name                           = "${each.value.name}-connection"
     private_connection_resource_id = each.value.resource_id
     subresource_names              = [each.value.subresource]
     is_manual_connection           = false
@@ -209,6 +320,34 @@ resource "azurerm_role_assignment" "admin_kv" {
 
   scope                = azurerm_key_vault.this.id
   role_definition_name = "Key Vault Administrator"
+  principal_id         = each.value
+}
+
+# Secret managers: add, read, update and delete secrets (not keys, certificates
+# or access). Reader on the vault so they can find it in the Azure portal.
+resource "azurerm_role_assignment" "kv_secrets_officer" {
+  for_each = toset(var.key_vault_secrets_officer_object_ids)
+
+  scope                = azurerm_key_vault.this.id
+  role_definition_name = "Key Vault Secrets Officer"
+  principal_id         = each.value
+}
+
+# Databricks reads Key Vault-backed secret scopes as its first-party app
+# "AzureDatabricks" (app ID 2ff814a6-3304-4ab8-85cb-cd0e6f879c1d).
+resource "azurerm_role_assignment" "kv_databricks_secret_scopes" {
+  count = var.databricks_first_party_object_id == null ? 0 : 1
+
+  scope                = azurerm_key_vault.this.id
+  role_definition_name = "Key Vault Secrets User"
+  principal_id         = var.databricks_first_party_object_id
+}
+
+resource "azurerm_role_assignment" "kv_secrets_officer_reader" {
+  for_each = toset(var.key_vault_secrets_officer_object_ids)
+
+  scope                = azurerm_key_vault.this.id
+  role_definition_name = "Reader"
   principal_id         = each.value
 }
 

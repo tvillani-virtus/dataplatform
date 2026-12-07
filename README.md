@@ -13,10 +13,10 @@ changes Azure.
 | Infrastructure-as-code | Terraform (`azurerm` now, `databricks` provider for Unity Catalog later) |
 | Source control | GitHub Enterprise. One workflow checks formatting and validity; it has no Azure access. |
 | Deployments | Manual `terraform plan` / `terraform apply` from a workstation, signed in as the platform service principal |
-| Region | UK South (`uksouth`, `muks` prefix in names) |
+| Region | UK South (`uksouth`, at the end of every name) |
 | Environments | dev only for now; test and prod later |
 | Databricks | One central workspace per environment (catalogs per business area), serverless + classic compute. Serverless reaches the lake through a network connectivity configuration (NCC) private endpoint, because UK South serverless IPs change over time. |
-| Resource groups | Two per environment: `muks-vrtdp-<env>-central-001` (platform) and `muks-vrtdp-<env>-tfstate-001` (Terraform state). Azure adds the Databricks managed group and `NetworkWatcherRG` itself. |
+| Resource groups | Two per environment: `rg-central-<env>-uksouth` (platform) and `rg-tfstate-<env>-uksouth` (Terraform state). Azure adds the Databricks managed group `rg-dbwmanaged-<env>-uksouth` and `NetworkWatcherRG` itself. |
 | Networking | One /16 per environment, Databricks with VNet injection and no public IPs, private endpoints, NAT gateway for outbound |
 
 ### Address plan
@@ -38,10 +38,25 @@ Inside each /16 (dev shown):
 
 ### Naming
 
-`m<region>-<type>-vrtdp-<env>-<purpose>-001`, e.g. `muks-vnet-vrtdp-dev-central-001`,
-`muks-dbw-vrtdp-dev-central-001`. Resource groups leave out the type:
-`muks-vrtdp-dev-central-001`. Storage accounts can't contain hyphens:
-`muksstvrtdpdevlake001`.
+VIRTUS convention: `<type>-<purpose>-<env>-<location>`, e.g. `vnet-central-dev-uksouth`,
+`dbw-central-dev-uksouth`, `rg-central-dev-uksouth`. Storage accounts can't contain
+hyphens: `st<purpose><env><location>`, e.g. `stdatalakedevuksouth`.
+
+Resources that belong to another one add a suffix to its name:
+
+| Resource | Name |
+|---|---|
+| Network security group | `<subnet>-nsg`, e.g. `snet-privateendpoints-dev-uksouth-nsg` (the two Databricks subnets share `snet-dbwcentral-dev-uksouth-nsg`) |
+| NAT gateway public IP | `ng-central-dev-uksouth-pip` |
+| Private endpoint | `<resource>[-<service>]-pep`, e.g. `stdatalakedevuksouth-dfs-pep`, `kv-central-dev-uksouth-pep` |
+| Private endpoint network interface | `<endpoint>-nic`, e.g. `kv-central-dev-uksouth-pep-nic` |
+| Private DNS zone link | `<zone>-to-<vnet>`, e.g. `privatelink.dfs.core.windows.net-to-vnet-central-dev-uksouth` |
+
+Names Azure or Databricks choose and that can't be set: `NetworkWatcherRG`, the private
+DNS zones (`privatelink.*`), and, inside the managed resource group, `dbmanagedidentity`,
+`unity-catalog-access-connector`, the cluster VMs with their disks and network interfaces,
+and the network intent policies. Event Grid system topics `<storage account>-<guid>` are
+created by Microsoft Defender for Storage.
 
 ## Layout
 
@@ -59,43 +74,81 @@ scripts/              Tool install, service principal sign-in, Unity Catalog + s
 
 | Resource group | Contents |
 |---|---|
-| `muks-vrtdp-dev-tfstate-001` | Terraform state storage `muksstvrtdptfstate001` |
-| `muks-vrtdp-dev-central-001` | VNet `muks-vnet-vrtdp-dev-central-001` (10.251.0.0/16), subnets, NSGs, NAT gateway, private DNS zones; data lake `muksstvrtdpdevlake001` (ADLS Gen2); Key Vault `muks-kv-vrtdp-dev-001`; workspace `muks-dbw-vrtdp-dev-central-001` (Premium, VNet-injected, no public IPs, back-end private endpoint); access connector `muks-dbac-vrtdp-dev-001`; private endpoints |
-| `muks-vrtdp-dev-dbwmanaged-001` | Created and locked by Azure for the Databricks workspace |
+| `rg-tfstate-dev-uksouth` | Terraform state storage `sttfstatedpdevuksouth` (`sttfstatedevuksouth` was already taken in Azure) |
+| `rg-central-dev-uksouth` | VNet `vnet-central-dev-uksouth` (10.251.0.0/16), subnets, NSGs, NAT gateway `ng-central-dev-uksouth`, private DNS zones; data lake `stdatalakedevuksouth` (ADLS Gen2); Zerobus landing storage `stlandingdevuksouth`; Key Vault `kv-central-dev-uksouth`; workspace `dbw-central-dev-uksouth` (Premium, VNet-injected, no public IPs, back-end private endpoint); access connector `dbac-central-dev-uksouth`; private endpoints |
+| `rg-dbwmanaged-dev-uksouth` | Created and locked by Azure for the Databricks workspace, including its storage account `stdbwcentraldevuksouth` |
 
 Unity Catalog (created by `scripts/setup-unity-catalog.ps1`, not Terraform, because the
 Terraform Databricks provider is blocked by a Defender ASR rule on VIRTUS laptops):
 
 | Object | Name | Notes |
 |---|---|---|
-| Storage credential | `sc_lakehouse_dev` | Access connector `muks-dbac-vrtdp-dev-001` |
-| External location | `el_lakehouse_dev` | `abfss://lakehouse@muksstvrtdpdevlake001.dfs.core.windows.net/`. ALL PRIVILEGES: Databricks Administrators. CREATE EXTERNAL TABLE, READ FILES, WRITE FILES: Data Engineers |
+| Storage credential | `sc_lakehouse_dev` | Access connector `dbac-central-dev-uksouth` |
+| External location | `el_lakehouse_dev` | `abfss://lakehouse@stdatalakedevuksouth.dfs.core.windows.net/`. ALL PRIVILEGES: Databricks Administrators. CREATE EXTERNAL TABLE, READ FILES, WRITE FILES: Data Engineers |
 | Catalog | `virtus_lakehouse_dev` | Managed tables (if any) go to `lakehouse/_managed/`. ALL PRIVILEGES: Databricks Administrators, Data Engineers |
+| External location | `el_landing_dev` | `abfss://zerobus@stlandingdevuksouth.dfs.core.windows.net/`. ALL PRIVILEGES: Databricks Administrators. Created by `scripts/setup-landing-catalog.ps1` |
+| Catalog | `virtus_landing_dev` | Zerobus Ingest target tables (managed, in `stlandingdevuksouth`). ALL PRIVILEGES: Databricks Administrators, Data Engineers |
 
 **Convention: use external tables** with an explicit folder, so we always know
 where data lives and dropping a table never deletes files:
 
 ```sql
 CREATE TABLE virtus_lakehouse_dev.<schema>.<table>
-  LOCATION 'abfss://lakehouse@muksstvrtdpdevlake001.dfs.core.windows.net/<schema>/<table>'
+  LOCATION 'abfss://lakehouse@stdatalakedevuksouth.dfs.core.windows.net/<schema>/<table>'
   AS SELECT ...;
 ```
 
 Don't use the `_managed/` folder for external tables: Unity Catalog doesn't allow
 external tables inside managed storage.
 
+**Exception: Zerobus Ingest.** It only writes to managed tables and can't write to
+storage secured through a private endpoint. Its target tables therefore go in
+`virtus_landing_<env>`, whose storage is the separate landing account
+`stlanding<env><location>`, and pipelines copy the data on into the lakehouse.
+This means the data lake's firewall never has to be opened. The landing account
+has the same hardening as the lake (Entra ID only, no shared keys). Its firewall
+default is `landing_network_default_action`: `Allow` in dev for now, because
+Zerobus needs it, until Databricks confirms another way in (for example a network
+security perimeter). Keep only Zerobus tables there.
+For each feed: create the target table first, then grant its ingest service
+principal USE CATALOG, USE SCHEMA, SELECT and MODIFY on that table only.
+
+**Rebuilt dev, while the old dev platform still exists:** the metastore is shared, so
+the old platform keeps the plain names. Run the Unity Catalog, AI catalog, landing and
+inference table scripts with `-NameSuffix _new`. This gives `sc_lakehouse_dev_new`,
+`el_lakehouse_dev_new`, `virtus_lakehouse_dev_new`, `el_ai_dev_new` and
+`virtus_ai_service_new`. The landing names are new, so they get no suffix. Rename the
+objects once the old platform is gone. Renaming a catalog breaks everything that names
+it, so don't hard-code catalog names (use job or pipeline parameters) and keep view
+definitions in code so they can be recreated.
+
 For test/prod: `.\scripts\setup-unity-catalog.ps1 -Environment test`
 (uses your `az login`, or `-TokenFile <file>` for a token that is never printed;
 reads settings from the environment's Terraform outputs).
 
-Serverless compute reaches the data lake through network connectivity configuration
-`muks-ncc-vrtdp-dev-001`: private endpoints to the lake's `dfs` and `blob`, approved on the
-storage account, attached to the workspace. Created by `scripts/setup-serverless-ncc.ps1`.
+Serverless compute reaches the data lake and the landing account through network
+connectivity configuration `ncc-central-dev-uksouth`: private endpoints to each account's
+`dfs` and `blob`, approved on the storage accounts, attached to the workspace. (Zerobus
+Ingest doesn't use them.) Created by `scripts/setup-serverless-ncc.ps1`.
 For test/prod: `.\scripts\setup-serverless-ncc.ps1 -Environment test -AccountId <databricks-account-id>`
 (needs `az login` as a Databricks account admin; no token).
 
 Access model: services inside Azure use private endpoints; people use the
 public endpoints, restricted to the VIRTUS IP ranges and Entra ID sign-in.
+
+### Cyber Essentials settings
+
+| Setting | Where | Why |
+|---|---|---|
+| Compliance security profile, standard **None** (empty list), enhanced security monitoring, automatic cluster update | Terraform `databricks_enhanced_security` (on in dev) | CIS-hardened Ubuntu Pro image, antivirus, file integrity monitoring, patching restarts (A4.1.1, A5, A6.4, A8.1). **Never select the UK Cyber Essentials Plus standard (`CYBER_ESSENTIAL_PLUS`)**: in UK South it switches off pay-per-token foundation models, `ai_query`, AI Playground, Knowledge Assistant, Supervisor Agent and most of Genie. Terraform refuses it. |
+| Virtual network encryption (`AllowUnencrypted`) | Terraform, network module | Required by Databricks with the compliance profile from 1 June 2027 |
+| Compute policies: LTS runtimes from 16.4 (Ubuntu 24.04), VNet-encryption VM sizes, no pools, idle shutdown; Personal Compute restricted the same way; Data Engineers create compute through the policies only | `scripts/setup-workspace-security.ps1` | Supported OS and patching (A6), secure configuration (A5) |
+| Personal access tokens: 90 days max, admins + named users only (dev/test), off in prod | same script | MFA (A7.14, A7.16) |
+| Automatic cluster update every week, always restart | same script | Patches within 14 days (A6.4) |
+| Audit logs system schema `system.access` | same script | Antivirus and file integrity events to review |
+
+Run after `terraform apply`, and again every few months to pick up new LTS runtimes:
+`.\scripts\setup-workspace-security.ps1 -Environment dev -TokenUsers <email>,<email> -WhatIf`
 
 ## Getting started
 

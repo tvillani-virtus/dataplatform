@@ -23,6 +23,14 @@ output "lake_storage_account_id" {
   value = azurerm_storage_account.lake.id
 }
 
+output "landing_storage_account_name" {
+  value = azurerm_storage_account.landing.name
+}
+
+output "landing_storage_account_id" {
+  value = azurerm_storage_account.landing.id
+}
+
 output "key_vault_uri" {
   value = azurerm_key_vault.this.vault_uri
 }

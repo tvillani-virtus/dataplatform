@@ -1,10 +1,5 @@
-variable "prefix" {
-  description = "Company + region prefix used at the start of every name, e.g. muks."
-  type        = string
-}
-
-variable "workload" {
-  description = "Workload + environment part of names, e.g. vrtdp-dev."
+variable "name_suffix" {
+  description = "<environment>-<location> at the end of every name, e.g. dev-uksouth."
   type        = string
 }
 
@@ -39,10 +34,42 @@ variable "key_vault_name" {
   type        = string
 }
 
+variable "databricks_root_storage_account_name" {
+  description = "Name of the storage account Azure creates in the Databricks managed resource group for the workspace's own files (3-24 lowercase letters/numbers)."
+  type        = string
+}
+
 variable "lake_containers" {
   description = "Containers to create in the data lake (names: 3-63 lowercase letters, numbers, hyphens)."
   type        = list(string)
   default     = ["lakehouse", "ai-service"]
+}
+
+variable "landing_storage_account_name" {
+  description = "Landing storage account for Zerobus Ingest tables (3-24 lowercase letters/numbers)."
+  type        = string
+}
+
+variable "landing_containers" {
+  description = "Containers to create in the landing storage account."
+  type        = list(string)
+  default     = ["zerobus"]
+}
+
+variable "landing_network_default_action" {
+  description = <<-EOT
+    Firewall default for the landing storage account. Deny = only VIRTUS IPs,
+    private endpoints and the access connector. Allow = any network (Entra ID
+    sign-in still required): Zerobus Ingest needs this until Databricks
+    confirms another way in.
+  EOT
+  type        = string
+  default     = "Deny"
+
+  validation {
+    condition     = contains(["Allow", "Deny"], var.landing_network_default_action)
+    error_message = "landing_network_default_action must be Allow or Deny."
+  }
 }
 
 # --- Settings ---
@@ -57,6 +84,43 @@ variable "key_vault_purge_protection" {
   description = "Block permanent deletion of the vault during its soft-delete period. Recommended for prod; off in dev so it can be rebuilt."
   type        = bool
   default     = false
+}
+
+variable "databricks_enhanced_security" {
+  description = <<-EOT
+    Databricks Enhanced Security and Compliance add-on (Cyber Essentials: hardened
+    image, antivirus, file integrity monitoring, automatic patching restarts).
+    Turning any of it on adds a usage-based charge. The compliance security
+    profile is meant to be permanent on a workspace (Databricks support can only
+    remove it if the workspace never processed regulated data).
+    compliance_standards: leave empty for "None" (profile for its security
+    benefits only). This provider doesn't accept the value NONE.
+  EOT
+  type = object({
+    compliance_security_profile  = optional(bool, false)
+    compliance_standards         = optional(list(string), [])
+    enhanced_security_monitoring = optional(bool, false)
+    automatic_cluster_update     = optional(bool, false)
+  })
+  default = {}
+
+  validation {
+    condition     = !contains(var.databricks_enhanced_security.compliance_standards, "CYBER_ESSENTIAL_PLUS")
+    error_message = "Don't select the UK Cyber Essentials Plus standard: in UK South it switches off pay-per-token foundation models, ai_query and the AI functions, AI Playground, Knowledge Assistant, Supervisor Agent and most of Genie. Leave compliance_standards empty (None)."
+  }
+
+  validation {
+    condition = (
+      !var.databricks_enhanced_security.compliance_security_profile ||
+      (var.databricks_enhanced_security.enhanced_security_monitoring && var.databricks_enhanced_security.automatic_cluster_update)
+    )
+    error_message = "The compliance security profile requires enhanced_security_monitoring and automatic_cluster_update to be true."
+  }
+
+  validation {
+    condition     = var.databricks_enhanced_security.compliance_security_profile || length(var.databricks_enhanced_security.compliance_standards) == 0
+    error_message = "compliance_standards can only be set when compliance_security_profile is true."
+  }
 }
 
 # --- Access ---
@@ -79,6 +143,18 @@ variable "databricks_admin_group_object_ids" {
 
 variable "admin_object_ids" {
   description = "People/groups who administer the platform: Key Vault Administrator, plus Reader on the platform resource group."
+  type        = list(string)
+  default     = []
+}
+
+variable "databricks_first_party_object_id" {
+  description = "Object ID, in this tenant, of the AzureDatabricks enterprise application (app ID 2ff814a6-3304-4ab8-85cb-cd0e6f879c1d). Gets Key Vault Secrets User so Key Vault-backed secret scopes work. Null = no role."
+  type        = string
+  default     = null
+}
+
+variable "key_vault_secrets_officer_object_ids" {
+  description = "People/groups who manage secrets in the Key Vault: Key Vault Secrets Officer, plus Reader on the vault."
   type        = list(string)
   default     = []
 }

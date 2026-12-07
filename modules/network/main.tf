@@ -9,24 +9,32 @@ locals {
 }
 
 resource "azurerm_virtual_network" "this" {
-  name                = "${var.prefix}-vnet-${var.workload}-central-001"
+  name                = "vnet-central-${var.name_suffix}"
   location            = var.location
   resource_group_name = var.resource_group_name
   address_space       = [var.address_space]
-  tags                = var.tags
+
+  # Encrypts traffic between cluster VMs that support it; others still work
+  # unencrypted (AllowUnencrypted is the only mode Azure offers). Required by
+  # Databricks for the compliance security profile from 1 June 2027.
+  encryption {
+    enforcement = "AllowUnencrypted"
+  }
+
+  tags = var.tags
 }
 
 # --- Private endpoints ---
 
 resource "azurerm_network_security_group" "private_endpoints" {
-  name                = "${var.prefix}-nsg-${var.workload}-privend-001"
+  name                = "snet-privateendpoints-${var.name_suffix}-nsg"
   location            = var.location
   resource_group_name = var.resource_group_name
   tags                = var.tags
 }
 
 resource "azurerm_subnet" "private_endpoints" {
-  name                              = "${var.prefix}-snet-${var.workload}-privend-001"
+  name                              = "snet-privateendpoints-${var.name_suffix}"
   resource_group_name               = var.resource_group_name
   virtual_network_name              = azurerm_virtual_network.this.name
   address_prefixes                  = [var.private_endpoint_subnet_cidr]
@@ -41,11 +49,12 @@ resource "azurerm_subnet_network_security_group_association" "private_endpoints"
 
 # --- Databricks (VNet injection, no public IPs on cluster nodes) ---
 
+# One NSG per workspace, shared by its host and container subnets.
 # Databricks adds the rules it needs to these NSGs itself.
 resource "azurerm_network_security_group" "databricks" {
   for_each = var.databricks_subnets
 
-  name                = "${var.prefix}-nsg-${var.workload}-dbw${each.key}-001"
+  name                = "snet-dbw${each.key}-${var.name_suffix}-nsg"
   location            = var.location
   resource_group_name = var.resource_group_name
   tags                = var.tags
@@ -54,7 +63,7 @@ resource "azurerm_network_security_group" "databricks" {
 resource "azurerm_subnet" "databricks" {
   for_each = local.databricks_subnets
 
-  name                            = "${var.prefix}-snet-${var.workload}-dbw${each.value.workspace}${each.value.role}-001"
+  name                            = "snet-dbw${each.value.workspace}${each.value.role}-${var.name_suffix}"
   resource_group_name             = var.resource_group_name
   virtual_network_name            = azurerm_virtual_network.this.name
   address_prefixes                = [each.value.cidr]
@@ -85,7 +94,7 @@ resource "azurerm_subnet_network_security_group_association" "databricks" {
 
 # Non-zonal, to match the non-zonal NAT gateway.
 resource "azurerm_public_ip" "nat" {
-  name                = "${var.prefix}-pip-${var.workload}-nat-001"
+  name                = "ng-central-${var.name_suffix}-pip"
   location            = var.location
   resource_group_name = var.resource_group_name
   allocation_method   = "Static"
@@ -94,7 +103,7 @@ resource "azurerm_public_ip" "nat" {
 }
 
 resource "azurerm_nat_gateway" "this" {
-  name                = "${var.prefix}-ng-${var.workload}-001"
+  name                = "ng-central-${var.name_suffix}"
   location            = var.location
   resource_group_name = var.resource_group_name
   sku_name            = "Standard"
@@ -126,10 +135,23 @@ resource "azurerm_private_dns_zone" "this" {
 resource "azurerm_private_dns_zone_virtual_network_link" "this" {
   for_each = var.private_dns_zones
 
-  name                  = "link-${azurerm_virtual_network.this.name}"
+  name                  = "${each.value}-to-${azurerm_virtual_network.this.name}"
   resource_group_name   = var.resource_group_name
   private_dns_zone_name = azurerm_private_dns_zone.this[each.key].name
   virtual_network_id    = azurerm_virtual_network.this.id
   registration_enabled  = false
   tags                  = var.tags
+}
+
+# Zerobus Ingest's hostname (<workspace-id>.zerobus.<region>.azuredatabricks.net)
+# resolves through <region>.service-direct.privatelink.azuredatabricks.net. Our
+# private zone would answer that name with "doesn't exist", so classic compute
+# in the VNet couldn't reach Zerobus. This record repeats what public DNS says.
+resource "azurerm_private_dns_cname_record" "databricks_service_direct" {
+  name                = "${var.location}.service-direct"
+  zone_name           = azurerm_private_dns_zone.this["privatelink.azuredatabricks.net"].name
+  resource_group_name = var.resource_group_name
+  ttl                 = 3600
+  record              = "${var.location}.service-direct.azuredatabricks.net"
+  tags                = var.tags
 }

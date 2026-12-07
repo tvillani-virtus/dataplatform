@@ -9,12 +9,6 @@ variable "location" {
   default     = "uksouth"
 }
 
-variable "location_short" {
-  description = "Short region code used in resource names."
-  type        = string
-  default     = "uks"
-}
-
 variable "state_storage_account_name" {
   description = "Globally unique name for the Terraform state storage account (3-24 lowercase letters/numbers)."
   type        = string
