@@ -351,6 +351,6 @@ group).
 
 **After the cutover (platform side):** the new workspace's default catalog is
 `virtus_lakehouse_dev`. The external locations and the storage credential are
-still visible to the old workspace (only the catalogs were bound); binding them
-is part of `cutover-rename.ps1` from now on. The old dev is stopped, not
+were left visible to the old workspace at cutover (only the catalogs were bound);
+they were bound on 8 December 2026 (`cutover-rename.ps1` now does it). The old dev is stopped, not
 deleted: see [decommission-old-dev.md](decommission-old-dev.md).

@@ -50,7 +50,7 @@ Already gone: the `_old` catalogs, external locations and storage credential
 - `az account show` = the adm account (Owner on the subscription); `databricks
   current-user me` in the old workspace shows a metastore admin.
 
-### 1. Bind the new external locations and storage credential (can be done now)
+### 1. Bind the new external locations and storage credential (DONE 8 December 2026)
 
 The old workspace still sees `el_lakehouse_dev`, `el_ai_dev`, `el_landing_dev`
 and `sc_lakehouse_dev` (only the catalogs were bound at cutover):
