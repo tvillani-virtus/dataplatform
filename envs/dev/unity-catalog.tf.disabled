@@ -44,9 +44,25 @@ resource "databricks_external_location" "lakehouse" {
 
 resource "databricks_catalog" "lakehouse" {
   name         = "virtus_lakehouse_${var.environment}"
-  storage_root = databricks_external_location.lakehouse.url
+  storage_root = "${databricks_external_location.lakehouse.url}_managed"
   comment      = "VIRTUS lakehouse (${var.environment}). Managed by Terraform."
+  # Bound to this workspace only (done by scripts/cutover-rename.ps1 in dev).
+  isolation_mode = "ISOLATED"
 }
+
+resource "databricks_workspace_binding" "lakehouse_catalog" {
+  securable_name = databricks_catalog.lakehouse.name
+  workspace_id   = module.platform.databricks_workspace_id
+  binding_type   = "BINDING_TYPE_READ_WRITE"
+}
+
+# When this file is switched on, it must match what the scripts created, or the
+# first apply will try to change it. Still missing here and to be added (then
+# imported) at that point: el_ai_<env> + virtus_ai_service, el_landing_<env> +
+# virtus_landing_<env>, the isolation and workspace bindings of the external
+# locations and the storage credential, and the Data Engineers grants on the
+# external location. Import, don't create: `terraform import` each object, then
+# plan must show no changes.
 
 # --- Permissions: the Databricks administrators group gets full control ---
 

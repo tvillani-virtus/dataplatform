@@ -88,6 +88,11 @@ Terraform Databricks provider is blocked by a Defender ASR rule on VIRTUS laptop
 | Catalog | `virtus_lakehouse_dev` | Managed tables (if any) go to `lakehouse/_managed/`. ALL PRIVILEGES: Databricks Administrators, Data Engineers |
 | External location | `el_landing_dev` | `abfss://zerobus@stlandingdevuksouth.dfs.core.windows.net/`. ALL PRIVILEGES: Databricks Administrators. Created by `scripts/setup-landing-catalog.ps1` |
 | Catalog | `virtus_landing_dev` | Zerobus Ingest target tables (managed, in `stlandingdevuksouth`). ALL PRIVILEGES: Databricks Administrators, Data Engineers |
+| External location | `el_ai_dev` | `abfss://ai-service@stdatalakedevuksouth.dfs.core.windows.net/`. Created by `scripts/setup-ai-catalog.ps1` |
+| Catalog | `virtus_ai_service` | Unity Gateway inference tables (`agents.<model>_payload` for Opus, Sonnet and Haiku 5.5) |
+
+All the catalogs are bound to the dev workspace only (ISOLATED). The new workspace's
+default catalog is `virtus_lakehouse_dev`.
 
 **Convention: use external tables** with an explicit folder, so we always know
 where data lives and dropping a table never deletes files:
@@ -113,14 +118,25 @@ security perimeter). Keep only Zerobus tables there.
 For each feed: create the target table first, then grant its ingest service
 principal USE CATALOG, USE SCHEMA, SELECT and MODIFY on that table only.
 
-**Rebuilt dev, while the old dev platform still exists:** the metastore is shared, so
-the old platform keeps the plain names. Run the Unity Catalog, AI catalog, landing and
-inference table scripts with `-NameSuffix _new`. This gives `sc_lakehouse_dev_new`,
-`el_lakehouse_dev_new`, `virtus_lakehouse_dev_new`, `el_ai_dev_new` and
-`virtus_ai_service_new`. The landing names are new, so they get no suffix. Rename the
-objects once the old platform is gone. Renaming a catalog breaks everything that names
-it, so don't hard-code catalog names (use job or pipeline parameters) and keep view
-definitions in code so they can be recreated.
+**Dev was rebuilt and cut over on 7 December 2026.** While the old dev and the new
+one coexisted (shared metastore), the new objects had the suffix `_new`
+(`-NameSuffix _new` on the scripts); at cutover `scripts/cutover-rename.ps1` swapped
+the names and bound the new objects to the new workspace. The old `_old` objects
+were dropped straight afterwards, so there is no rollback. Record and learnings:
+[docs/migration-to-new-dev.md](docs/migration-to-new-dev.md), section 10. Removing
+the old dev: [docs/decommission-old-dev.md](docs/decommission-old-dev.md) (not done
+yet). Renaming a catalog breaks everything that names it, so don't hard-code catalog
+names (use job or pipeline parameters) and keep view definitions in code so they
+can be recreated.
+
+**Model serving is prod only (decided 7 December 2026).** When test and prod are
+built, create the AI catalog and the gateway inference tables in **prod only**
+(`setup-ai-catalog.ps1` / `setup-inference-table.ps1 -Environment prod`), not in
+test: models won't be served from non-prod. The inference table setting is
+metastore-wide, so moving it from dev's `virtus_ai_service` to prod is a
+`setup-inference-table.ps1 -MoveFrom virtus_ai_service.agents` (keeps the history).
+After that, requests made through the dev gateway are no longer logged, because the
+prod catalog is bound to the prod workspace.
 
 For test/prod: `.\scripts\setup-unity-catalog.ps1 -Environment test`
 (uses your `az login`, or `-TokenFile <file>` for a token that is never printed;

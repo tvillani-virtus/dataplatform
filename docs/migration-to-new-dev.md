@@ -3,6 +3,19 @@
 Handover brief for whoever (person or AI assistant) migrates a project's code,
 data and pipelines into the rebuilt dev environment. Written 7 December 2026.
 
+> **Status, 7 December 2026: the dev cutover is done.** The london14poc /
+> Stockley Park RMU project was migrated and cut over between 22:09 and 22:55
+> UTC (section 10). Straight afterwards the old `_old` catalogs, external
+> locations and storage credential were **dropped**, so:
+> - there is **no rollback** (`cutover-rename.ps1 -Rollback` refuses);
+> - the old catalogs are **gone as a copy source**: section 3 no longer works for
+>   any other project. Anything still needed from the old dev has to come from
+>   the old workspace itself (its own catalog `muks_dbw_vrtdp_dev_central_001`,
+>   workspace files, job definitions) before the old dev is deleted. Ask Tommaso.
+>
+> Sections 1-9 are kept as written for the record and as the pattern for any
+> future rebuild; section 10 records what actually happened and what was learned.
+
 The infrastructure is owned by the `virtus-data-platform` repository and changed
 only through it. Your job is the project: notebooks, jobs, pipelines, tables,
 dashboards, Genie spaces. **If something below doesn't fit what you need, stop
@@ -19,7 +32,7 @@ and ask Tommaso; don't work around it.**
 | Data lake (ADLS Gen2) | `muksstvrtdpdevlake001` | `stdatalakedevuksouth` |
 | Zerobus landing storage | (none: Zerobus wrote into the lake) | `stlandingdevuksouth` |
 | Key Vault | `muks-kv-vrtdp-dev-001` | `kv-central-dev-uksouth` (all 24 secrets copied, same names) |
-| Secret scope | `dbk_secret_scope` (backed by the old Key Vault) | `dbk_secret_scope` (same name, backed by the new Key Vault), see section 6 |
+| Secret scope | `dbk_secret_scope` (backed by the old Key Vault) | `dbk_secret_scope` (same name, backed by the new Key Vault), see section 7 |
 | Classic compute outbound IP (NAT) | `172.167.86.150` | `40.120.51.7` |
 | Serverless network config (NCC) | `muks-ncc-vrtdp-dev-001` | `ncc-central-dev-uksouth` (private endpoints to the lake and the landing storage) |
 | Enhanced Security and Compliance | off | **on**: compliance security profile (no standard), enhanced security monitoring, automatic cluster update |
@@ -30,29 +43,34 @@ clusters, and attached to the **same Unity Catalog metastore**
 
 ## 2. Unity Catalog: old and new names
 
-Catalog names are unique across the shared metastore, so while the old dev
-exists, the new objects carry a `_new` suffix. **They will be renamed to the
-plain names once the old dev is deleted.**
+Catalog names are unique across the shared metastore, so until cutover the new
+objects carry a `_new` suffix. **At cutover (section 5) the old objects are
+renamed to `_old` and the new ones lose `_new`**, so the new environment ends
+up with the plain names.
 
-| Object | Old dev | New dev now | New dev after the rename |
-|---|---|---|---|
-| Storage credential | `sc_lakehouse_dev` | `sc_lakehouse_dev_new` | `sc_lakehouse_dev` |
-| External location (lakehouse) | `el_lakehouse_dev` → `abfss://lakehouse@muksstvrtdpdevlake001…` | `el_lakehouse_dev_new` → `abfss://lakehouse@stdatalakedevuksouth.dfs.core.windows.net/` | `el_lakehouse_dev` |
-| Lakehouse catalog | `virtus_lakehouse_dev` | `virtus_lakehouse_dev_new` | `virtus_lakehouse_dev` |
-| External location (AI) | `el_ai_dev` | `el_ai_dev_new` → `abfss://ai-service@stdatalakedevuksouth.dfs.core.windows.net/` | `el_ai_dev` |
-| AI catalog | `virtus_ai_service` | `virtus_ai_service_new` | `virtus_ai_service` |
-| External location (landing) | - | `el_landing_dev` → `abfss://zerobus@stlandingdevuksouth.dfs.core.windows.net/` | unchanged |
-| Landing catalog (Zerobus tables) | - | `virtus_landing_dev` | unchanged |
-| Workspace's own catalog | `muks_dbw_vrtdp_dev_central_001` | `dbw_central_dev_uksouth` | (not used for project data) |
+| Object | Old dev now | New dev now | After cutover: old | After cutover: new |
+|---|---|---|---|---|
+| Storage credential | `sc_lakehouse_dev` | `sc_lakehouse_dev_new` | `sc_lakehouse_dev_old` | `sc_lakehouse_dev` |
+| External location (lakehouse) | `el_lakehouse_dev` → `abfss://lakehouse@muksstvrtdpdevlake001…` | `el_lakehouse_dev_new` → `abfss://lakehouse@stdatalakedevuksouth.dfs.core.windows.net/` | `el_lakehouse_dev_old` | `el_lakehouse_dev` |
+| Lakehouse catalog | `virtus_lakehouse_dev` | `virtus_lakehouse_dev_new` | `virtus_lakehouse_dev_old` | `virtus_lakehouse_dev` |
+| External location (AI) | `el_ai_dev` | `el_ai_dev_new` → `abfss://ai-service@stdatalakedevuksouth.dfs.core.windows.net/` | `el_ai_dev_old` | `el_ai_dev` |
+| AI catalog | `virtus_ai_service` | `virtus_ai_service_new` | `virtus_ai_service_old` | `virtus_ai_service` |
+| External location (landing) | - | `el_landing_dev` → `abfss://zerobus@stlandingdevuksouth.dfs.core.windows.net/` | - | unchanged |
+| Landing catalog (Zerobus tables) | - | `virtus_landing_dev` | - | unchanged |
+| Workspace's own catalog | `muks_dbw_vrtdp_dev_central_001` | `dbw_central_dev_uksouth` | unchanged | unchanged (not used for project data) |
 
 Consequences for the code you migrate:
 
 - **Never hard-code catalog names.** Pass them as job/pipeline parameters (or
-  bundle variables) so the rename is a one-line change. Views store their SQL
-  text, so keep view definitions in code and be ready to recreate them.
+  bundle variables): `virtus_lakehouse_dev_new` while testing,
+  `virtus_lakehouse_dev` after cutover. Views store their SQL text, so keep
+  view definitions in code and recreate them after cutover.
+- **Before cutover, never write to the plain names** (`virtus_lakehouse_dev`,
+  `virtus_ai_service`): until the rename they are still the old environment's
+  catalogs.
 - **Keep a list of everything that refers to a `_new` name** (jobs, pipelines,
   views, notebooks, volume paths `/Volumes/<catalog>/…`, dashboards, Genie
-  spaces) and hand it to Tommaso. It becomes the checklist for the rename.
+  spaces). It is the checklist for switching to the plain names at cutover.
 - Convention in the lakehouse catalog: **external tables with an explicit
   folder**, e.g.
   `LOCATION 'abfss://lakehouse@stdatalakedevuksouth.dfs.core.windows.net/<schema>/<table>'`.
@@ -79,6 +97,10 @@ CREATE TABLE virtus_lakehouse_dev_new.<schema>.<table>
   DEEP CLONE virtus_lakehouse_dev.<schema>.<table>
   LOCATION 'abfss://lakehouse@stdatalakedevuksouth.dfs.core.windows.net/<schema>/<table>';
 ```
+
+Running the same `DEEP CLONE` again later copies only what changed since the
+last run: that is the final top-up at cutover (section 5). Keep the list of
+clone statements as a script so it can be re-run in one go.
 
 This works because the old lake's firewall currently allows all networks.
 **Don't change the old lake's firewall, and never apply the old dev's
@@ -107,14 +129,8 @@ What changed and why:
 - Classic compute in the VNet can resolve the Zerobus hostname: the
   `uksouth.service-direct` CNAME is already in the new private DNS zone.
 
-Cutover, feed by feed (agree the time with Tommaso first; the old feeds must
-keep running until then):
-
-1. Stop the producer, flush and close its streams; confirm the last records
-   arrived in the old table.
-2. Copy the history into the new table if needed (section 3).
-3. Point the producer at the new endpoint, table name and token.
-4. Check records arrive; only then switch off the old job.
+The old feeds keep running until cutover (section 5). Before then, you can test
+a feed end to end in the new dev with a test producer or a test table.
 
 Don't rename, drop/recreate or replace a Zerobus target table while streams
 are writing to it: buffered records are lost.
@@ -129,7 +145,66 @@ Known live workloads in the old dev (new IDs will differ after migration):
 If any external service (e.g. the HiveMQ brokers) allowlists the old outbound
 IP `172.167.86.150`, it needs the new one, `40.120.51.7`, added before cutover.
 
-## 5. Compute rules in the new workspace
+## 5. Cutover: one clean cut
+
+Everything switches over in one agreed window, not feed by feed. Agree the date
+and time with Tommaso first.
+
+**Before the window (you):**
+
+1. Migrate and test everything in the new dev against the `_new` catalogs and
+   `virtus_landing_dev`, with catalog names as parameters.
+2. Do the initial data copy (section 3).
+3. Have ready: the clone script for the top-up, the parameter values for the
+   plain names, the view definitions, the producer settings for the new
+   Zerobus endpoint, and the list of everything that refers to `_new`.
+
+**In the window:**
+
+1. **You: stop the old side.** Pause the old jobs' schedules and stop
+   continuous jobs and pipelines. For Zerobus feeds: stop the producers, flush
+   and close their streams, and confirm the last records reached the old
+   tables.
+2. **You: final top-up.** Re-run the clone script (section 3) so the new tables
+   catch up with everything that arrived since the first copy. Check row counts
+   or latest timestamps match.
+3. **You: tell Tommaso the old side is stopped and topped up, and wait for his
+   go for the rename.**
+4. **You, after Tommaso's go: run the cutover script** from the platform repo,
+   signed in with `az login` as the adm account:
+
+   ```powershell
+   cd C:\Projects\virtus-data-platform
+   .\scripts\cutover-rename.ps1 -WhatIf   # show Tommaso the output first
+   .\scripts\cutover-rename.ps1
+   ```
+
+   It renames the old objects to `_old` and the new ones to the plain names
+   (table in section 2), then binds the new catalogs (and `virtus_landing_dev`)
+   to the new workspace only, so nothing left in the old workspace can touch
+   them. It checks every object first and changes nothing if anything looks
+   unexpected; if it stops halfway, running it again finishes the job. Grants
+   and ownership move with the objects. Don't rename anything by hand.
+5. **You: switch the new side on.** Change the catalog parameters to the plain
+   names, recreate the views, update volume paths, dashboards and Genie spaces,
+   point the producers at the new Zerobus endpoint, and start the jobs and
+   pipelines.
+6. **You: check.** Data flows end to end, dashboards show current data,
+   Zerobus records arrive.
+
+After cutover the new workspace still sees the `_old` catalogs (read them for
+any late backfill), while the old workspace no longer sees the new ones.
+
+**Rollback:** if the new side doesn't work, stop the new jobs and producers,
+run `.\scripts\cutover-rename.ps1 -Rollback` (after Tommaso's go; `-WhatIf`
+first), then restart the old jobs and producers. Don't delete or change
+anything else in the old workspace: it stays as it is until it's deleted later,
+after a reviewed inventory.
+
+The Opus inference table (in `virtus_ai_service.agents`) is repointed by the
+platform side after the rename; it isn't part of your project.
+
+## 6. Compute rules in the new workspace
 
 The compliance security profile and the workspace policies mean:
 
@@ -153,7 +228,7 @@ The compliance security profile and the workspace policies mean:
 - Serverless (SQL warehouses, jobs, notebooks, pipelines) reaches the new lake
   and the landing storage through the NCC; nothing to configure.
 
-## 6. Identity, secrets, tokens
+## 7. Identity, secrets, tokens
 
 - Workspace access is by group: `Data Platform (Development) - Data Engineers`
   (users), `Data Platform (Development) - Databricks Administrators` (admins)
@@ -176,22 +251,106 @@ The compliance security profile and the workspace policies mean:
   Officers), not through the Databricks CLI.
 - Never print or log secret or token values.
 
-## 7. Don't
+## 8. Don't
 
 - Don't change any Azure resource, firewall, network or role (that's the
   platform repo, by plan → review → apply).
-- Don't touch the old dev's resources or apply its Terraform; don't delete
-  anything in the old workspace (deletion comes later, from the platform side,
-  after a reviewed inventory).
-- Don't create catalogs, storage credentials or external locations.
+- Don't touch the old dev's resources or apply its Terraform. In the old
+  workspace, the only change you make is stopping jobs, pipelines and producers
+  in the cutover window; don't delete anything (deletion comes later, from the
+  platform side, after a reviewed inventory).
+- Don't create, rename or drop catalogs, storage credentials or external
+  locations. The only renames are the ones `scripts/cutover-rename.ps1` does,
+  run in the cutover window after Tommaso's go.
+- Don't migrate `virtus_ai_service.agents` (platform logs) or
+  `bronze_servicenow` (empty; Tommaso will recreate it).
 - Don't change the `system.ai` model services or their inference table
   settings: they are shared by both workspaces (metastore-wide), so a change
   affects the old dev too.
 - Never touch `rg-billing-dev-uksouth`.
 
-## 8. What to hand back
+## 9. What to hand back (as planned)
 
 - What was migrated (old ID → new ID for jobs, pipelines, warehouses,
   dashboards, Genie spaces).
-- The list of everything that refers to a `_new` catalog name (section 2).
+- Before cutover: the migration plan, the list of everything that refers to a
+  `_new` catalog name (section 2), and a proposed cutover window with how long
+  the old side will be stopped.
+- After cutover: what was migrated (old ID → new ID for jobs, pipelines,
+  warehouses, dashboards, Genie spaces) and the checks you ran.
 - Anything that needed a platform change or didn't fit these rules.
+
+## 10. What happened at the dev cutover (7 December 2026)
+
+Project: london14poc / Stockley Park RMU. Full record (old → new IDs, timeline,
+checks): `C:\Apps\london14poc\migration\MIGRATION_PLAN.md`, section 0.
+
+**Timeline (UTC).** 22:09 old side stopped · 22:11 final top-up, all 10 tables
+matched · 22:13 new bridge started (10-minute bronze gap) · 22:20
+`cutover-rename.ps1` after Tommaso's go · 22:21 bundle redeployed with the plain
+names · 22:23-22:36 pipelines refreshed · 22:38 metric views, dashboards, Genie,
+schedules · checks passed (all 5 sites on Channel Health, Stockley gold live).
+
+**Where it differed from sections 5 and 8:**
+
+- **The new Zerobus bridge was started before the rename**, not after (step 5).
+  Safe, because `virtus_landing_dev` isn't renamed; it cut the data gap from
+  about an hour to 10 minutes. Fine to repeat for future feeds that write only to
+  the landing catalog.
+- **The `_old` objects were dropped straight after the cutover**, at Tommaso's
+  request: catalogs `virtus_lakehouse_dev_old` and `virtus_ai_service_old`
+  (CASCADE), external locations `el_lakehouse_dev_old` and `el_ai_dev_old`
+  (FORCE), storage credential `sc_lakehouse_dev_old`. Checked first: they held
+  only this project's schemas, the platform's `agents` schema and the empty
+  `bronze_servicenow`; nothing else used the old lake. Because the external
+  locations went with FORCE, Unity Catalog did **not** purge the files of the 39
+  dropped managed tables: they stay in `muksstvrtdpdevlake001` (containers
+  `lakehouse` and `ai-service`) until that account is deleted. Consequences: no
+  rollback, and no copying from the old catalogs (see the status note at the top).
+- **The gateway inference tables were moved by the project**, not the platform
+  side: `system.ai.claude-opus-5-5`, `-sonnet-5-5` and `-haiku-5-5` now log to
+  `virtus_ai_service.agents.<prefix>_payload`, with the history copied (0 rows
+  missing). How, and why it takes several steps: `scripts/setup-inference-table.ps1`
+  (`-MoveFrom`). Requests made through the old workspace are no longer logged,
+  because `virtus_ai_service` is bound to the new workspace.
+- Not migrated: LONDON9 (112 rows, feed removed) and LONDON11/12 (empty schemas);
+  they went with the old catalog.
+- The VIRTUS HiveMQ broker needed no allowlisting for the new NAT IP; the Zerobus
+  MQTT preview was already on.
+
+**Learnings for other projects:**
+
+- **`DEEP CLONE` breaks `startingTimestamp`.** A clone's Delta history starts at
+  clone time, so a streaming read with `startingTimestamp` (or
+  `startingVersion`) before the clone fails or skips data. Filter on a data
+  column instead (e.g. `received_time`).
+- **Materialized views and streaming tables become unreadable by name after
+  their catalog is renamed**: their hidden storage tables are referenced by the
+  old catalog name. Rebuild them in the new catalog (refresh the pipeline) rather
+  than relying on renamed ones; the `__materialization_mat_*` tables can still
+  be read if you need the data.
+- **Switching a pipeline to continuous starts an update straight away.** Do it
+  only when you want it running.
+- **Dashboards edited in the UI must be exported** (`.lvdash.json` from the old
+  workspace) and deployed as is, not regenerated from scripts, or the UI edits
+  are lost.
+- A switched-off pipeline that reads a bronze table that keeps receiving data
+  (e.g. a shared landing table) needs an explicit end (`history_end`), or it
+  extends its outputs with new data.
+
+**New-workspace objects created by the project:**
+SQL warehouse `f18e4b635f86a082` "stockley_park_rmu" (serverless 2X-Small);
+schemas `virtus_landing_dev.bronze_hivemq_london5/6/7/8/14` (Zerobus targets,
+`sp-databricks-dev-uksouth` granted on those tables only);
+`virtus_lakehouse_dev.silver_production`, `gold_production_stockley_park_rmu`,
+`gold_production_london14` (pipeline tables managed, reference tables external
+under `lakehouse/silver_production/<table>`); `virtus_ai_service.agents`.
+Jobs and pipelines are a Databricks Asset Bundle, deployed as the adm account.
+Dave Menniss was added by hand to the Stockley Park dashboard (to be moved to a
+group).
+
+**After the cutover (platform side):** the new workspace's default catalog is
+`virtus_lakehouse_dev`. The external locations and the storage credential are
+still visible to the old workspace (only the catalogs were bound); binding them
+is part of `cutover-rename.ps1` from now on. The old dev is stopped, not
+deleted: see [decommission-old-dev.md](decommission-old-dev.md).
