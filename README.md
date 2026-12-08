@@ -166,6 +166,10 @@ public endpoints, restricted to the VIRTUS IP ranges and Entra ID sign-in.
 Run after `terraform apply`, and again every few months to pick up new LTS runtimes:
 `.\scripts\setup-workspace-security.ps1 -Environment dev -TokenUsers <email>,<email> -WhatIf`
 
+The script **replaces** the token permissions, so always pass every named user. Dev
+named token users now: `nick.cuckson@virtusdcs.com` (8 December 2026, for his own
+AI Gateway token), i.e. `-TokenUsers nick.cuckson@virtusdcs.com`.
+
 ## Getting started
 
 Prerequisites: run `scripts/install-tools.ps1` (no admin rights needed).
