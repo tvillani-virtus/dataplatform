@@ -3,7 +3,7 @@
 Handover brief for whoever (person or AI assistant) migrates a project's code,
 data and pipelines into the rebuilt dev environment. Written 7 December 2026.
 
-> **Status, 7 December 2026: the dev cutover is done.** The london14poc /
+> **Status: the dev cutover is done (7 December 2026) and the old dev was deleted (8 December 2026).** The london14poc /
 > Stockley Park RMU project was migrated and cut over between 22:09 and 22:55
 > UTC (section 10). Straight afterwards the old `_old` catalogs, external
 > locations and storage credential were **dropped**, so:
@@ -352,5 +352,5 @@ group).
 **After the cutover (platform side):** the new workspace's default catalog is
 `virtus_lakehouse_dev`. The external locations and the storage credential are
 were left visible to the old workspace at cutover (only the catalogs were bound);
-they were bound on 8 December 2026 (`cutover-rename.ps1` now does it). The old dev is stopped, not
-deleted: see [decommission-old-dev.md](decommission-old-dev.md).
+they were bound on 8 December 2026 (`cutover-rename.ps1` now does it). The old dev was deleted on
+8 December 2026: see [decommission-old-dev.md](decommission-old-dev.md).

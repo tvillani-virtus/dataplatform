@@ -1,9 +1,39 @@
 # Decommissioning the old dev environment
 
 Plan and reviewed inventory, written 7 December 2026 after the dev cutover
-([migration-to-new-dev.md](migration-to-new-dev.md), section 10). **Nothing here
-has been done yet.** Each step needs Tommaso's go; run the checks before each step
-and stop if one fails.
+([migration-to-new-dev.md](migration-to-new-dev.md), section 10).
+
+> **DONE on 8 December 2026, 08:45-09:05 UTC**, on Tommaso's go. What was done:
+> - Step 0: Claude Code already on the new gateway. Nothing left in the old
+>   workspace was needed, but as a precaution everything not migrated was
+>   exported to `C:\Projects\old-dev-export-2026-12-08` (2.6 MB): the AI Gateway
+>   Usage Analytics dashboard and folder, the Drafts folders (Tommaso's two
+>   accounts, Dave Menniss), the two projects' workspace folders, and the
+>   definitions of all 4 dashboards, 4 jobs and 2 pipelines. The old lake held
+>   only the unpurged Unity Catalog storage of the tables dropped on 7 December
+>   (already cloned to the new dev); the old Key Vault had no secret missing
+>   from the new one.
+> - Step 1 (8 Dec, before), step 2: old workspace catalog, its external location
+>   and credential dropped (empty). Step 3: workspace deleted (6 minutes, the
+>   managed group went with it).
+> - Step 4: the NCC first refused (still "attached" right after the workspace
+>   deletion, then "has private endpoint rules"): the 2 rules were deleted first,
+>   then the NCC.
+> - Step 5: `muks-vrtdp-dev-central-001` deleted. The old Key Vault is
+>   soft-deleted and purges itself on 15 December 2026 (left to expire).
+> - Step 6: the state files were copied to
+>   `sttfstatedpdevuksouth/tfstate/retired/old-dev-2026-12-08/` (bootstrap and
+>   dev), then `muks-vrtdp-dev-tfstate-001` deleted.
+> - Step 7: `DatabricksServicePrincipalPAT` deleted from the new Key Vault
+>   (soft-deleted); the Claude Code settings backup deleted. Still there by choice:
+>   `C:\Projects\virtus-data-platform-backup-2026-12-07` and the export folder.
+>
+> Checked afterwards: the new bridge job and pipeline running, Zerobus rows
+> arriving, only `ncc-central-dev-uksouth` left in the account, resource groups
+> left: `rg-central-dev-uksouth`, `rg-dbwmanaged-dev-uksouth`,
+> `rg-tfstate-dev-uksouth`, `NetworkWatcherRG`, `rg-billing-dev-uksouth`.
+>
+> The plan below is kept as written, for the record.
 
 Never touch `rg-billing-dev-uksouth`, the new dev (`rg-central-dev-uksouth`,
 `rg-dbwmanaged-dev-uksouth`, `rg-tfstate-dev-uksouth`) or `NetworkWatcherRG`

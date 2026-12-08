@@ -124,8 +124,8 @@ one coexisted (shared metastore), the new objects had the suffix `_new`
 the names and bound the new objects to the new workspace. The old `_old` objects
 were dropped straight afterwards, so there is no rollback. Record and learnings:
 [docs/migration-to-new-dev.md](docs/migration-to-new-dev.md), section 10. Removing
-the old dev: [docs/decommission-old-dev.md](docs/decommission-old-dev.md) (not done
-yet). Renaming a catalog breaks everything that names it, so don't hard-code catalog
+the old dev: [docs/decommission-old-dev.md](docs/decommission-old-dev.md) (done 8 December 2026: the old dev is
+deleted). Renaming a catalog breaks everything that names it, so don't hard-code catalog
 names (use job or pipeline parameters) and keep view definitions in code so they
 can be recreated.
 
