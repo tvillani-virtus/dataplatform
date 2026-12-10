@@ -85,6 +85,7 @@ same rights as in dev.
 | Unity Catalog | `sc_lakehouse_test`, `el_lakehouse_test` + `virtus_lakehouse_test` (default catalog), `el_landing_test` + `virtus_landing_test`; all bound to the test workspace only. No AI catalog (prod only) |
 | Access | Databricks Administrators (Test) ADMIN, Data Engineers (Test) and `sp-databricks-test-uksouth` USER; the service principal is in the Test Data Platform Engineers, Data Engineers and Databricks Administrators groups |
 | Security | VIRTUS compute policies, Personal Compute restricted, weekly automatic cluster update (Sunday 01:00 UTC), `system.access`; tokens 90 days, **admins only** |
+| Secrets | Key Vault-backed scope `dbk_secret_scope` on `kv-central-test-uksouth` (as in dev): secrets added to the Key Vault appear in Databricks straight away, `dbutils.secrets.get("dbk_secret_scope", "<name>")`. Data Engineers MANAGE, `sp-databricks-test-uksouth` READ. Add and change secrets in the Key Vault (engineers are Key Vault Secrets Officers), not with the Databricks CLI |
 
 On a fresh workspace, token settings (`maxTokenLifetimeDays`, token permissions)
 can't be set by API until a first token exists: create a 10-minute admin token,
@@ -297,7 +298,8 @@ terraform apply tfplan         # applies exactly what was reviewed
 `setup-workspace-access.ps1` assigns the Databricks Administrators (ADMIN), Data
 Engineers and the service principal (USER) to the workspace, binds the
 environment's catalogs, external locations and credential to that workspace only,
-and sets the default catalog. Until it runs, a new catalog is visible to every
+and sets the default catalog, then creates the Key Vault-backed secret scope
+`dbk_secret_scope`. Until it runs, a new catalog is visible to every
 workspace on the shared metastore. All of them take `-WhatIf`.
 
 ## Still to decide

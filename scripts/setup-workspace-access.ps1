@@ -11,6 +11,13 @@
        credential to this workspace only (ISOLATED), so no other workspace on the
        shared metastore (e.g. dev seeing test) can use them.
     3. Sets the workspace's default catalog (virtus_lakehouse_<env>).
+    4. Creates the Key Vault-backed secret scope dbk_secret_scope on
+       kv-central-<env>-uksouth: every secret added to the Key Vault is readable
+       in Databricks straight away (dbutils.secrets.get("dbk_secret_scope", ...)).
+       Secrets are managed in the Key Vault only (the scope is read-only from
+       Databricks). Access: Data Engineers MANAGE, the service principal READ,
+       plus whoever creates the scope. Needs: the AzureDatabricks app with Key
+       Vault Secrets User on the vault (Terraform) and an Entra user sign-in.
 
 .DESCRIPTION
   Run it after setup-unity-catalog.ps1 and setup-landing-catalog.ps1 (and
@@ -44,8 +51,10 @@ param(
     [string] $EngineersGroup,    # default: "Data Platform (<Env>) - Data Engineers"
     [string] $ServicePrincipal,  # default: sp-databricks-<env>-uksouth
     [string] $DefaultCatalog,    # default: virtus_lakehouse_<env>
+    [string] $SecretScope = 'dbk_secret_scope',
     [switch] $SkipAssignments,
-    [switch] $SkipBindings
+    [switch] $SkipBindings,
+    [switch] $SkipSecretScope
 )
 
 $ErrorActionPreference = 'Stop'
@@ -232,6 +241,44 @@ try {
         $json = Write-JsonFile 'ns.json' @{ allow_missing = $true; field_mask = 'namespace.value'; setting = $setting }
         Invoke-Dbx @('settings', 'default-namespace', 'update', '--json', $json) | Out-Null
         Write-Host "Default catalog set to $DefaultCatalog (applies to new sessions and compute starts)."
+    }
+
+    # =====================================================================
+    # 4. Key Vault-backed secret scope
+    # =====================================================================
+    if (-not $SkipSecretScope) {
+        $vaultName = "kv-central-$Environment-uksouth"
+        Write-Step "4. Secret scope $SecretScope -> Key Vault $vaultName"
+        $subscription = [regex]::Match((Get-Content -Raw (Join-Path $tfDir 'terraform.tfvars')), 'subscription_id\s*=\s*"([^"]+)"').Groups[1].Value
+        $vault = az keyvault show --name $vaultName --subscription $subscription --query '{id:id,uri:properties.vaultUri}' -o json | ConvertFrom-Json
+        if (-not $vault) { throw "Key Vault $vaultName not found in subscription $subscription." }
+        $scope = @(Invoke-Dbx @('secrets', 'list-scopes')) | Where-Object { $_.name -eq $SecretScope } | Select-Object -First 1
+        if ($scope) {
+            if ($scope.backend_type -ne 'AZURE_KEYVAULT' -or $scope.keyvault_metadata.resource_id -ne $vault.id) {
+                throw "Secret scope $SecretScope exists but isn't backed by $vaultName ($($scope.backend_type) $($scope.keyvault_metadata.resource_id)). Check it by hand."
+            }
+            Write-Host "Already exists, backed by $vaultName."
+        }
+        elseif ($PSCmdlet.ShouldProcess($SecretScope, "Create, backed by Key Vault $vaultName")) {
+            $json = Write-JsonFile 'scope.json' @{ scope = $SecretScope; scope_backend_type = 'AZURE_KEYVAULT'; backend_azure_keyvault = @{ resource_id = $vault.id; dns_name = $vault.uri } }
+            Invoke-Dbx @('secrets', 'create-scope', '--json', $json) | Out-Null
+            Write-Host "Created, backed by $vaultName."
+        }
+
+        $sp = Get-EntraSp $ServicePrincipal
+        $acls = @(
+            @{ principal = $EngineersGroup; permission = 'MANAGE' }
+            @{ principal = $sp.appId;       permission = 'READ'; label = $ServicePrincipal }
+        )
+        $currentAcls = if ($scope -or -not $WhatIfPreference) { @(Invoke-Dbx @('secrets', 'list-acls', $SecretScope) -AllowNotFound) } else { @() }
+        foreach ($a in $acls) {
+            $label = if ($a.label) { $a.label } else { $a.principal }
+            if ($currentAcls | Where-Object { $_.principal -eq $a.principal -and $_.permission -eq $a.permission }) { Write-Host "$label : already $($a.permission)."; continue }
+            if ($PSCmdlet.ShouldProcess($SecretScope, "Give $label $($a.permission)")) {
+                Invoke-Dbx @('secrets', 'put-acl', $SecretScope, $a.principal, $a.permission) | Out-Null
+                Write-Host "$label : $($a.permission)."
+            }
+        }
     }
 
     Write-Host ''
