@@ -152,6 +152,29 @@ For test/prod: `.\scripts\setup-serverless-ncc.ps1 -Environment test -AccountId 
 Access model: services inside Azure use private endpoints; people use the
 public endpoints, restricted to the VIRTUS IP ranges and Entra ID sign-in.
 
+### Grafana (not deployed)
+
+A trial Azure Managed Grafana `amg-dp-dev-uksouth` ran in dev from 8 to 10 December
+2026 and was removed. `modules/grafana` is kept for when Grafana is built, ideally
+**once, in prod** (Grafana Enterprise is bought per instance). The module gives
+Standard X1, Grafana 12, Entra ID sign-in, API keys off, fixed outbound IPs, Grafana
+Admin / Editor roles and Monitoring Reader on the resource group for its identity.
+
+Learned during the trial:
+
+- Names are `amg-dp-<env>-<location>`: Grafana names are max 23 characters
+  (`amg-central-prod-uksouth` would be 24).
+- Register `Microsoft.Dashboard` on the subscription first
+  (`az provider register -n Microsoft.Dashboard`).
+- The Databricks data source needs **Grafana Enterprise**, sold by Grafana Labs
+  through Azure Marketplace. It **can't be bought on a subscription billed through a
+  Cloud Solution Provider** (ours is), not even the free trial, and Terraform can't set
+  it (portal or REST only). Options: a Grafana Labs private offer through the CSP
+  partner, a subscription billed directly by Microsoft for Grafana, or self-hosted
+  open-source Grafana with the community Databricks plugin.
+- Azure Managed Grafana only installs plugins from Microsoft's list; custom plugins
+  can't be uploaded.
+
 ### Cyber Essentials settings
 
 | Setting | Where | Why |
