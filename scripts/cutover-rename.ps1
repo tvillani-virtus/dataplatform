@@ -118,7 +118,7 @@ try {
     # What we rename, and how to tell the old object from the new one
     # ---------------------------------------------------------------------
     $e = $Environment
-    $aiCatalog      = if ($e -eq 'dev') { 'virtus_ai_service' } else { "virtus_ai_service_$e" }
+    $aiCatalog      = if ($e -eq 'prod') { 'virtus_ai_service' } else { "virtus_ai_service_$e" } # dev: virtus_ai_service_dev since 10 Dec 2026
     $landingCatalog = "virtus_landing_$e"
     $objects = @(
         @{ cli = 'catalogs';            kind = 'catalog';            plain = "virtus_lakehouse_$e" }

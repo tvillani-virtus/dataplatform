@@ -94,7 +94,8 @@ try {
 
     $credentialName = "sc_lakehouse_$Environment$NameSuffix"
     $locationName   = "el_lakehouse_$Environment$NameSuffix"
-    $catalogName    = "virtus_lakehouse_$Environment$NameSuffix"
+    # Catalog names are unique across the shared metastore: <base>_<env>, plain in prod.
+    $catalogName    = $(if ($Environment -eq 'prod') { 'virtus_lakehouse' } else { "virtus_lakehouse_$Environment" }) + $NameSuffix
     $lakehouseUrl   = "abfss://$Container@$lakeAccount.dfs.core.windows.net/"
     $managedUrl     = "$lakehouseUrl$ManagedFolder/"
 

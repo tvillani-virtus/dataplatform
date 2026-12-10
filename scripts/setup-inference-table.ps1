@@ -68,7 +68,7 @@
 param(
     [Parameter(Mandatory)] [ValidateSet('dev', 'test', 'prod')] [string] $Environment,
     [string] $ModelService = 'system.ai.claude-opus-5-5',
-    [string] $CatalogName,   # default: virtus_ai_service (dev), virtus_ai_service_<env> (test/prod)
+    [string] $CatalogName,   # default: virtus_ai_service (prod), virtus_ai_service_<env> (dev/test)
     [string] $SchemaName = 'agents',
     [string] $TablePrefix,   # default: model service name with - replaced by _
     [string] $GrantManageTo, # optional: user/group to get MANAGE on the model service first (needs metastore admin)
@@ -81,7 +81,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-if (-not $CatalogName) { $CatalogName = $(if ($Environment -eq 'dev') { 'virtus_ai_service' } else { "virtus_ai_service_$Environment" }) + $NameSuffix }
+if (-not $CatalogName) { $CatalogName = $(if ($Environment -eq 'prod') { 'virtus_ai_service' } else { "virtus_ai_service_$Environment" }) + $NameSuffix }
 if (-not $TablePrefix) { $TablePrefix = ($ModelService.Split('.')[-1]) -replace '-', '_' }
 if ($MergeHistory -and -not $MoveFrom) { throw '-MergeHistory needs -MoveFrom (the schema the history comes from).' }
 if ($MoveFrom -and -not $WarehouseId) { throw '-MoveFrom needs -WarehouseId (a SQL warehouse to run the clone/drop/undrop on).' }

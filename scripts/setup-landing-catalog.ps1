@@ -96,7 +96,7 @@ try {
 
     $credentialName = "sc_lakehouse_$Environment$NameSuffix"
     $locationName   = "el_landing_$Environment"
-    $catalogName    = "virtus_landing_$Environment" # catalog names are unique across the shared metastore
+    $catalogName    = if ($Environment -eq 'prod') { 'virtus_landing' } else { "virtus_landing_$Environment" } # unique across the shared metastore; plain in prod
     $containerUrl   = "abfss://$Container@$landingAccount.dfs.core.windows.net/"
     Write-Host "Workspace:         $workspaceUrl"
     Write-Host "External location: $locationName -> $containerUrl"

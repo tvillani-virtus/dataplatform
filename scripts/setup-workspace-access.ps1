@@ -10,7 +10,7 @@
     2. Binds the environment's catalogs, external locations and storage
        credential to this workspace only (ISOLATED), so no other workspace on the
        shared metastore (e.g. dev seeing test) can use them.
-    3. Sets the workspace's default catalog (virtus_lakehouse_<env>).
+    3. Sets the workspace's default catalog (virtus_lakehouse_<env>; virtus_lakehouse in prod).
     4. Creates the Key Vault-backed secret scope dbk_secret_scope on
        kv-central-<env>-uksouth: every secret added to the Key Vault is readable
        in Databricks straight away (dbutils.secrets.get("dbk_secret_scope", ...)).
@@ -25,11 +25,12 @@
   catalogs are visible to every workspace on the metastore.
 
   Objects bound (only those that exist):
-    catalogs            virtus_lakehouse_<env>, virtus_landing_<env>, AI catalog
+    catalogs            virtus_lakehouse_<env>, virtus_landing_<env>, virtus_ai_service_<env>
     external locations  el_lakehouse_<env>, el_landing_<env>, el_ai_<env>
     storage credential  sc_lakehouse_<env>
-  The AI catalog is virtus_ai_service in dev and virtus_ai_service_<env>
-  elsewhere (prod only from now on).
+  Catalog names are <base>_<env>, plain in prod (virtus_lakehouse, virtus_landing,
+  virtus_ai_service). There is no AI catalog in test; the dev one is
+  virtus_ai_service_dev (renamed 10 Dec 2026). Models are served from prod only.
 
   The binding is added before the object is isolated, so we never lock
   ourselves out. Safe to re-run: anything already in place is left as it is.
@@ -50,7 +51,7 @@ param(
     [string] $AdminGroup,        # default: "Data Platform (<Env>) - Databricks Administrators"
     [string] $EngineersGroup,    # default: "Data Platform (<Env>) - Data Engineers"
     [string] $ServicePrincipal,  # default: sp-databricks-<env>-uksouth
-    [string] $DefaultCatalog,    # default: virtus_lakehouse_<env>
+    [string] $DefaultCatalog,    # default: virtus_lakehouse_<env>, virtus_lakehouse in prod
     [string] $SecretScope = 'dbk_secret_scope',
     [switch] $SkipAssignments,
     [switch] $SkipBindings,
@@ -62,7 +63,7 @@ $envLabel = @{ dev = 'Development'; test = 'Test'; prod = 'Production' }[$Enviro
 if (-not $AdminGroup)       { $AdminGroup       = "Data Platform ($envLabel) - Databricks Administrators" }
 if (-not $EngineersGroup)   { $EngineersGroup   = "Data Platform ($envLabel) - Data Engineers" }
 if (-not $ServicePrincipal) { $ServicePrincipal = "sp-databricks-$Environment-uksouth" }
-if (-not $DefaultCatalog)   { $DefaultCatalog   = "virtus_lakehouse_$Environment" }
+if (-not $DefaultCatalog)   { $DefaultCatalog   = if ($Environment -eq 'prod') { 'virtus_lakehouse' } else { "virtus_lakehouse_$Environment" } }
 
 $repoRoot = Split-Path $PSScriptRoot -Parent
 $tfDir    = Join-Path $repoRoot "envs/$Environment"
@@ -198,11 +199,11 @@ try {
     if (-not $SkipBindings) {
         Write-Step "2. Binding the $Environment catalogs, external locations and storage credential to workspace $workspaceId only"
         $e = $Environment
-        $aiCatalog = if ($e -eq 'dev') { 'virtus_ai_service' } else { "virtus_ai_service_$e" }
+        $cat = { param($base) if ($e -eq 'prod') { $base } else { "${base}_$e" } } # catalogs: plain in prod
         $bound = @(
-            @{ type = 'catalog';            cli = 'catalogs';            name = "virtus_lakehouse_$e"; isolated = 'ISOLATED' }
-            @{ type = 'catalog';            cli = 'catalogs';            name = "virtus_landing_$e";   isolated = 'ISOLATED' }
-            @{ type = 'catalog';            cli = 'catalogs';            name = $aiCatalog;             isolated = 'ISOLATED' }
+            @{ type = 'catalog';            cli = 'catalogs';            name = (& $cat 'virtus_lakehouse'); isolated = 'ISOLATED' }
+            @{ type = 'catalog';            cli = 'catalogs';            name = (& $cat 'virtus_landing');   isolated = 'ISOLATED' }
+            @{ type = 'catalog';            cli = 'catalogs';            name = (& $cat 'virtus_ai_service'); isolated = 'ISOLATED' }
             @{ type = 'external_location';  cli = 'external-locations';  name = "el_lakehouse_$e";     isolated = 'ISOLATION_MODE_ISOLATED' }
             @{ type = 'external_location';  cli = 'external-locations';  name = "el_landing_$e";       isolated = 'ISOLATION_MODE_ISOLATED' }
             @{ type = 'external_location';  cli = 'external-locations';  name = "el_ai_$e";            isolated = 'ISOLATION_MODE_ISOLATED' }

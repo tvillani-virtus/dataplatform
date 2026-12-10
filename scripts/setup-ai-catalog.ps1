@@ -5,7 +5,7 @@
     - external location el_ai_<env>   (the "ai-service" container in our data
                                        lake, created by Terraform: platform
                                        module, lake_containers)
-    - catalog   virtus_ai_service      (dev) / virtus_ai_service_<env> (test, prod)
+    - catalog   virtus_ai_service      (prod) / virtus_ai_service_<env> (dev; no AI catalog in test)
                                        managed: Databricks stores all its tables
                                        and volumes in ai-service; nothing goes
                                        to the lakehouse container.
@@ -36,7 +36,7 @@
 [CmdletBinding(SupportsShouldProcess)]
 param(
     [Parameter(Mandatory)] [ValidateSet('dev', 'test', 'prod')] [string] $Environment,
-    [string] $CatalogName, # default: virtus_ai_service (dev), virtus_ai_service_<env> (test/prod)
+    [string] $CatalogName, # default: virtus_ai_service (prod), virtus_ai_service_<env> (dev/test)
     [string] $TokenFile, # optional: without it, your az login is used
     [ValidatePattern('^(_[a-z0-9]+)?$')] [string] $NameSuffix = '', # e.g. _new
     [string] $Container = 'ai-service',
@@ -47,7 +47,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $envLabel = @{ dev = 'Development'; test = 'Test'; prod = 'Production' }[$Environment]
 # Catalog names are unique across the whole metastore, which test and prod share with dev.
-if (-not $CatalogName) { $CatalogName = $(if ($Environment -eq 'dev') { 'virtus_ai_service' } else { "virtus_ai_service_$Environment" }) + $NameSuffix }
+if (-not $CatalogName) { $CatalogName = $(if ($Environment -eq 'prod') { 'virtus_ai_service' } else { "virtus_ai_service_$Environment" }) + $NameSuffix }
 if (-not $AdminGroup)     { $AdminGroup     = "Data Platform ($envLabel) - Databricks Administrators" }
 if (-not $EngineersGroup) { $EngineersGroup = "Data Platform ($envLabel) - Data Engineers" }
 
