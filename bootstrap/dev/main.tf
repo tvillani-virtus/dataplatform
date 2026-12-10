@@ -4,7 +4,7 @@
 data "azurerm_client_config" "current" {}
 
 module "allowed_ips" {
-  source = "../modules/allowed-ips"
+  source = "../../modules/allowed-ips"
 }
 
 locals {

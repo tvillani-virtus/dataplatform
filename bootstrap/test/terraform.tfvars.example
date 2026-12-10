@@ -1,0 +1,18 @@
+# Copy to terraform.tfvars and fill in. None of these values are secrets.
+
+subscription_id            = "00000000-0000-0000-0000-000000000000" # holds the state storage
+location                   = "uksouth"
+resource_group_name        = "rg-tfstate-dev-uksouth"
+state_storage_account_name = "sttfstatedpdevuksouth" # must be globally unique
+
+# Add the platform service principal's object ID here once it exists,
+# then re-run terraform apply.
+state_contributor_object_ids = []
+
+# Full control (Storage Blob Data Owner) of the state container.
+state_owner_object_ids = []
+
+tags = {
+  company = "VIRTUS"
+  service = "Data Platform"
+}

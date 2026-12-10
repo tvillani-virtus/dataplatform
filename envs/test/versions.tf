@@ -6,10 +6,13 @@ terraform {
       source  = "hashicorp/azurerm"
       version = "~> 4.0"
     }
+    time = {
+      source  = "hashicorp/time"
+      version = "~> 0.12"
+    }
   }
 
-  # First run: comment out the backend block (state stays local), apply,
-  # then restore it and run terraform init -migrate-state. Values come from backend.hcl.
+  # Values come from backend.hcl: terraform init -backend-config=backend.hcl
   backend "azurerm" {}
 }
 
@@ -17,5 +20,5 @@ provider "azurerm" {
   features {}
 
   subscription_id     = var.subscription_id
-  storage_use_azuread = true # shared keys are disabled on the state account
+  storage_use_azuread = true
 }

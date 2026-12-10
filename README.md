@@ -14,7 +14,7 @@ changes Azure.
 | Source control | GitHub Enterprise. One workflow checks formatting and validity; it has no Azure access. |
 | Deployments | Manual `terraform plan` / `terraform apply` from a workstation, signed in as the platform service principal |
 | Region | UK South (`uksouth`, at the end of every name) |
-| Environments | dev only for now; test and prod later |
+| Environments | dev and test (own subscriptions); prod later |
 | Databricks | One central workspace per environment (catalogs per business area), serverless + classic compute. Serverless reaches the lake through a network connectivity configuration (NCC) private endpoint, because UK South serverless IPs change over time. |
 | Resource groups | Two per environment: `rg-central-<env>-uksouth` (platform) and `rg-tfstate-<env>-uksouth` (Terraform state). Azure adds the Databricks managed group `rg-dbwmanaged-<env>-uksouth` and `NetworkWatcherRG` itself. |
 | Networking | One /16 per environment, Databricks with VNet injection and no public IPs, private endpoints, NAT gateway for outbound |
@@ -61,14 +61,37 @@ created by Microsoft Defender for Storage.
 ## Layout
 
 ```
-bootstrap/            One-off: storage account for Terraform state
+bootstrap/<env>/      One-off per environment: storage account for Terraform state
 modules/network/      VNet, subnets, NSGs, NAT gateway, private DNS zones
 modules/platform/     Data lake, Key Vault, Databricks workspace + access connector, private endpoints
 modules/allowed-ips/  VIRTUS public IP ranges allowed through service firewalls (edit here only)
-envs/dev/             The dev environment (test/prod will be copies with their own tfvars)
+envs/<env>/           One root per environment (dev, test; prod later), copies with their own tfvars
 scripts/              Tool install, service principal sign-in, Unity Catalog + serverless NCC setup
 .github/workflows/    terraform-check: format + validate only, no Azure access
 ```
+
+## What is deployed (test)
+
+Built 10 December 2026 in subscription `17bab7a6-32a9-4ab6-b709-07df229cb51c`, the same
+design as dev (below) with `test` in every name and 10.252.0.0/16. Engineers have the
+same rights as in dev.
+
+| Item | Test |
+|---|---|
+| State | `rg-tfstate-test-uksouth` / `sttfstatedptestuksouth` (`bootstrap/test`) |
+| Platform | `rg-central-test-uksouth` (`envs/test`, 49 resources): `vnet-central-test-uksouth`, `stdatalaketestuksouth`, `stlandingtestuksouth` (firewall Allow, like dev, for Zerobus), `kv-central-test-uksouth`, `dbac-central-test-uksouth` |
+| Workspace | `dbw-central-test-uksouth`, ID 7405607235512502, https://adb-7405607235512502.2.azuredatabricks.net. Compliance security profile (standard None), enhanced security monitoring, automatic cluster update. Geography enforcement for designated services: disabled |
+| Serverless | NCC `ncc-central-test-uksouth` (ac408361-550f-497b-877a-748d71d7a3c6): dfs + blob private endpoints to the lake and landing account |
+| Unity Catalog | `sc_lakehouse_test`, `el_lakehouse_test` + `virtus_lakehouse_test` (default catalog), `el_landing_test` + `virtus_landing_test`; all bound to the test workspace only. No AI catalog (prod only) |
+| Access | Databricks Administrators (Test) ADMIN, Data Engineers (Test) and `sp-databricks-test-uksouth` USER; the service principal is in the Test Data Platform Engineers, Data Engineers and Databricks Administrators groups |
+| Security | VIRTUS compute policies, Personal Compute restricted, weekly automatic cluster update (Sunday 01:00 UTC), `system.access`; tokens 90 days, **admins only** |
+
+On a fresh workspace, token settings (`maxTokenLifetimeDays`, token permissions)
+can't be set by API until a first token exists: create a 10-minute admin token,
+re-run `setup-workspace-security.ps1`, then revoke the token.
+
+`rg-billing-test-uksouth` (and `ag-billing-test-global`) in the test subscription
+isn't part of the platform: don't touch it.
 
 ## What is deployed (dev)
 
@@ -219,13 +242,16 @@ has the same rights works too. Resources and state don't belong to whoever
 created them, so switching to the service principal later needs no rework,
 apart from giving it access to the state (step 1).
 
-### 1. Bootstrap (once)
+### 1. Bootstrap (once per environment)
+
+Each environment has its own state account in its own subscription:
+`bootstrap/dev` (`sttfstatedpdevuksouth`), `bootstrap/test` (`sttfstatedptestuksouth`).
 
 ```powershell
-cd bootstrap
-Copy-Item terraform.tfvars.example terraform.tfvars   # fill in
-terraform init
-terraform apply
+cd bootstrap/<env>
+terraform init "-backend-config=backend.hcl"
+terraform plan -out=tfplan
+terraform apply tfplan
 ```
 
 This creates the state storage account and gives whoever ran it read/write
@@ -233,19 +259,46 @@ access to the state. To give the service principal access later, add its
 object ID to `state_contributor_object_ids` and apply again.
 
 The state account can't store its own state until it exists. On a first
-run, comment out `backend "azurerm" {}` in `bootstrap/versions.tf`, apply,
-then restore it and run `terraform init -migrate-state "-backend-config=backend.hcl"`.
+run, create `backend_override.tf` (gitignored) containing
+`terraform { backend "local" {} }`, run `terraform init` and apply, then delete
+the file and run `terraform init -migrate-state "-backend-config=backend.hcl"`.
+If the migration is retried before the new role assignment has taken effect, the
+state blob can be left with a stale lease: break it with
+`az storage blob lease break --auth-mode login ...` (nothing else uses it yet).
 
 ### 2. Deploy an environment
 
-Fill in `envs/dev/backend.hcl` and `envs/dev/terraform.tfvars`, then:
+New subscription: register the resource providers first (azurerm only
+registers some itself):
+`az provider register -n Microsoft.Databricks` (and `Microsoft.KeyVault`,
+`Microsoft.Network`, `Microsoft.Storage`, `Microsoft.Compute`).
+
+Fill in `envs/<env>/backend.hcl` and `envs/<env>/terraform.tfvars`, then:
 
 ```powershell
-cd envs/dev
+cd envs/<env>
 terraform init "-backend-config=backend.hcl"   # quotes needed in PowerShell
 terraform plan -out=tfplan     # review this
 terraform apply tfplan         # applies exactly what was reviewed
 ```
+
+### 3. Set up the workspace (scripts, in this order)
+
+```powershell
+.\scripts\create-service-principals.ps1 -Environment <env>    # SP into the <env> Entra groups
+.\scripts\setup-serverless-ncc.ps1 -Environment <env> -AccountId 77591c64-25ed-4a12-afb9-8dcf68c0e712
+.\scripts\setup-unity-catalog.ps1 -Environment <env>
+.\scripts\setup-landing-catalog.ps1 -Environment <env>
+.\scripts\setup-ai-catalog.ps1 -Environment prod               # prod only
+.\scripts\setup-workspace-access.ps1 -Environment <env>       # straight after the catalogs
+.\scripts\setup-workspace-security.ps1 -Environment <env>
+```
+
+`setup-workspace-access.ps1` assigns the Databricks Administrators (ADMIN), Data
+Engineers and the service principal (USER) to the workspace, binds the
+environment's catalogs, external locations and credential to that workspace only,
+and sets the default catalog. Until it runs, a new catalog is visible to every
+workspace on the shared metastore. All of them take `-WhatIf`.
 
 ## Still to decide
 

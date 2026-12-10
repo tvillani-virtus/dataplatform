@@ -74,7 +74,7 @@ module "platform" {
   location            = var.location
   tags                = local.tags
 
-  # Globally unique names (checked free on 2026-12-07).
+  # Globally unique names (dev checked free on 2026-12-07, test on 2026-12-10).
   lake_storage_account_name            = "stdatalake${local.name_suffix_compact}"
   key_vault_name                       = "kv-central-${local.name_suffix}"
   databricks_root_storage_account_name = "stdbwcentral${local.name_suffix_compact}"
