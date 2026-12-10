@@ -54,3 +54,8 @@ output "ai_storage_account_name" {
 output "ai_storage_account_id" {
   value = module.platform.ai_storage_account_id
 }
+
+output "remote_storage_account_ids" {
+  description = "Other environments' storage accounts this one reaches privately (setup-serverless-ncc.ps1 adds NCC rules for them too)."
+  value       = values(var.remote_storage_accounts)
+}

@@ -96,3 +96,15 @@ variable "ai_network_default_action" {
   type        = string
   default     = "Allow"
 }
+
+variable "key_vault_purge_protection" {
+  description = "Key Vault purge protection: on in prod (can't be switched off once on), off in dev/test so they can be rebuilt."
+  type        = bool
+  default     = false
+}
+
+variable "remote_storage_accounts" {
+  description = "Other environments' storage accounts to reach privately (name => resource ID), e.g. the prod lake from dev/test; see modules/platform/variables.tf."
+  type        = map(string)
+  default     = {}
+}

@@ -74,7 +74,7 @@ module "platform" {
   location            = var.location
   tags                = local.tags
 
-  # Globally unique names (dev checked free on 2026-12-07, test on 2026-12-10).
+  # Globally unique names (dev checked free on 2026-12-07, test and prod on 2026-12-10).
   lake_storage_account_name            = "stdatalake${local.name_suffix_compact}"
   key_vault_name                       = "kv-central-${local.name_suffix}"
   databricks_root_storage_account_name = "stdbwcentral${local.name_suffix_compact}"
@@ -85,6 +85,11 @@ module "platform" {
   # AI catalog storage (gateway inference tables), only where the AI catalog lives (prod).
   ai_storage_account_name   = var.ai_storage_enabled ? "staiservice${local.name_suffix_compact}" : null
   ai_network_default_action = var.ai_network_default_action
+
+  key_vault_purge_protection = var.key_vault_purge_protection
+
+  # Other environments' storage reached privately (dev/test -> prod lake).
+  remote_storage_accounts = var.remote_storage_accounts
 
   allowed_cidrs            = concat(module.allowed_ips.cidrs, [for ip in var.temporary_allowed_ips : "${ip}/32"])
   allowed_storage_ip_rules = concat(module.allowed_ips.storage_ip_rules, var.temporary_allowed_ips)

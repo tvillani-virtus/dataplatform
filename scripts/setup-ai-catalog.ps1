@@ -41,6 +41,7 @@ param(
     [string] $TokenFile, # optional: without it, your az login is used
     [ValidatePattern('^(_[a-z0-9]+)?$')] [string] $NameSuffix = '', # e.g. _new
     [string] $Container = 'ai-service',
+    [string] $SchemaName = 'agents', # inference tables (setup-inference-table.ps1)
     [string] $AdminGroup,
     [string] $EngineersGroup
 )
@@ -148,6 +149,14 @@ try {
             comment      = "VIRTUS AI services ($Environment): model services, AI functions and their logs."
         }
         Invoke-Dbx @('catalogs', 'create', '--json', $json) | Out-Null
+        Write-Host 'Created.'
+    }
+
+    # Schema the Unity Gateway inference tables go in (setup-inference-table.ps1).
+    Write-Step "Schema $CatalogName.$SchemaName"
+    if (Invoke-Dbx @('schemas', 'get', "$CatalogName.$SchemaName") -AllowNotFound) { Write-Host 'Already exists - left unchanged.' }
+    elseif ($PSCmdlet.ShouldProcess("$CatalogName.$SchemaName", 'Create schema')) {
+        Invoke-Dbx @('schemas', 'create', $SchemaName, $CatalogName, '--comment', "Unity Gateway inference tables ($Environment).") | Out-Null
         Write-Host 'Created.'
     }
 

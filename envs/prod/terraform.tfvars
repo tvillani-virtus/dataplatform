@@ -1,0 +1,57 @@
+subscription_id = "3e1c8207-886d-46d7-8fbb-eeafede0aa31" # prod
+environment     = "prod"
+location        = "uksouth"
+address_space   = "10.253.0.0/16"
+
+# Admin accounts only (Cyber Essentials A7.6: no elevated rights on day-to-day accounts).
+platform_admin_object_ids = [
+  "f5b6e6e7-da94-41f7-9e06-69200a8d9043", # adm-tommaso.villani@virtusdatacentres.onmicrosoft.com
+]
+
+# Same rights as dev/test (user decision 2026-12-10): engineers manage secrets in prod too.
+key_vault_secrets_officer_object_ids = [
+  "3d392e63-71c0-40fb-a108-820f9353f0a5", # Data Platform (Production) - Data Engineers
+]
+
+# AzureDatabricks enterprise app (app ID 2ff814a6-3304-4ab8-85cb-cd0e6f879c1d):
+# Key Vault Secrets User, for Key Vault-backed secret scopes. Same in every
+# environment of this tenant.
+databricks_first_party_object_id = "041e7fde-bea6-4412-93fd-b89a5b998795"
+
+storage_data_owner_object_ids = [
+  "f5b6e6e7-da94-41f7-9e06-69200a8d9043", # adm-tommaso.villani@virtusdatacentres.onmicrosoft.com
+]
+
+databricks_admin_group_object_ids = [
+  "5368b339-1111-4b76-847c-604d9016d409", # Data Platform (Production) - Databricks Administrators
+]
+
+# Enhanced Security and Compliance add-on, same as dev/test (Cyber Essentials
+# A4.1.1, A5, A6.4, A8.1). Standards left empty = "None".
+# NEVER add CYBER_ESSENTIAL_PLUS: it switches off the AI features we use.
+databricks_enhanced_security = {
+  compliance_security_profile  = true
+  compliance_standards         = []
+  enhanced_security_monitoring = true
+  automatic_cluster_update     = true
+}
+
+# Prod Key Vault: a deleted vault or secret can't be purged during the retention
+# period, even by an admin. Can't be switched off once on.
+key_vault_purge_protection = true
+
+# Zerobus landing storage: open to any network (Zerobus streams in prod and can't
+# use private endpoints), Entra ID sign-in only. Revisit with Databricks' answer
+# on a network security perimeter; the main lake stays "Deny" regardless.
+landing_network_default_action = "Allow"
+
+# AI catalog storage staiserviceproduksouth (gateway inference tables): the gateway
+# writes from Databricks' own service, so the firewall is Allow (Entra ID only) for
+# now; switch to "Deny" once a network security perimeter lets the gateway in.
+ai_storage_enabled        = true
+ai_network_default_action = "Allow"
+
+tags = {
+  company = "VIRTUS"
+  service = "Data Platform"
+}

@@ -14,7 +14,7 @@ changes Azure.
 | Source control | GitHub Enterprise. One workflow checks formatting and validity; it has no Azure access. |
 | Deployments | Manual `terraform plan` / `terraform apply` from a workstation, signed in as the platform service principal |
 | Region | UK South (`uksouth`, at the end of every name) |
-| Environments | dev and test (own subscriptions); prod later |
+| Environments | dev, test and prod, each in its own subscription |
 | Databricks | One central workspace per environment (catalogs per business area), serverless + classic compute. Serverless reaches the lake through a network connectivity configuration (NCC) private endpoint, because UK South serverless IPs change over time. |
 | Resource groups | Two per environment: `rg-central-<env>-uksouth` (platform) and `rg-tfstate-<env>-uksouth` (Terraform state). Azure adds the Databricks managed group `rg-dbwmanaged-<env>-uksouth` and `NetworkWatcherRG` itself. |
 | Networking | One /16 per environment, Databricks with VNet injection and no public IPs, private endpoints, NAT gateway for outbound |
@@ -65,10 +65,46 @@ bootstrap/<env>/      One-off per environment: storage account for Terraform sta
 modules/network/      VNet, subnets, NSGs, NAT gateway, private DNS zones
 modules/platform/     Data lake, Key Vault, Databricks workspace + access connector, private endpoints
 modules/allowed-ips/  VIRTUS public IP ranges allowed through service firewalls (edit here only)
-envs/<env>/           One root per environment (dev, test; prod later), copies with their own tfvars
+envs/<env>/           One root per environment (dev, test, prod), copies with their own tfvars
 scripts/              Tool install, service principal sign-in, Unity Catalog + serverless NCC setup
 .github/workflows/    terraform-check: format + validate only, no Azure access
 ```
+
+## What is deployed (prod)
+
+Built 10 December 2026 in subscription `3e1c8207-886d-46d7-8fbb-eeafede0aa31`, the same
+design as test with `prod` in every name and 10.253.0.0/16, plus the AI storage account.
+Catalog names are plain in prod. Not yet used for project data.
+
+| Item | Prod |
+|---|---|
+| State | `rg-tfstate-prod-uksouth` / `sttfstatedpproduksouth` (`bootstrap/prod`) |
+| Platform | `rg-central-prod-uksouth` (`envs/prod`, 54 resources): `vnet-central-prod-uksouth`, `stdatalakeproduksouth`, `stlandingproduksouth` (firewall Allow, for Zerobus), `staiserviceproduksouth` (AI catalog, firewall Allow for the gateway), `kv-central-prod-uksouth` (**purge protection on**), `dbac-central-prod-uksouth` |
+| Workspace | `dbw-central-prod-uksouth`, ID 7405605053811178, https://adb-7405605053811178.18.azuredatabricks.net. Compliance security profile (standard None), enhanced security monitoring, automatic cluster update |
+| Serverless | NCC `ncc-central-prod-uksouth` (d429330f-71a5-4848-aeae-d336df9faab1): dfs + blob private endpoints to the lake, landing and AI accounts. Serverless Starter Warehouse a8acb1e7a781c6e7 |
+| Unity Catalog | `sc_lakehouse_prod`; `el_lakehouse_prod` + `virtus_lakehouse` (default catalog); `el_landing_prod` + `virtus_landing`; `el_ai_prod` + `virtus_ai_service` (schema `agents`). All bound to the prod workspace, except `virtus_lakehouse`, also bound **read-only** to dev and test (below) |
+| AI | Inference tables for `system.ai.claude-opus-5-5`, `-sonnet-5-5`, `-haiku-5-5` in `virtus_ai_service.agents.<model>_payload` (gateway setting is metastore-wide; only requests made through prod are logged) |
+| Access | Databricks Administrators (Production) ADMIN, Data Engineers (Production) and `sp-databricks-prod-uksouth` USER; the service principal is in the Production Data Platform Engineers, Data Engineers and Databricks Administrators groups |
+| Security | VIRTUS compute policies, Personal Compute restricted, weekly automatic cluster update, `system.access`; **personal access tokens off** |
+| Secrets | Key Vault-backed scope `dbk_secret_scope` on `kv-central-prod-uksouth`: Data Engineers MANAGE, `sp-databricks-prod-uksouth` READ |
+
+### Prod data from dev and test (read-only, no copies)
+
+Dev and test read the prod lakehouse live: `virtus_lakehouse` is bound
+`BINDING_TYPE_READ_ONLY` to the dev and test workspaces, so nothing running there can
+write to it, whatever its grants (checked 10 December 2026: SELECT works, INSERT fails
+with "designated as read-only in current workspace", and path access to the prod lake
+fails because `el_lakehouse_prod` stays bound to prod).
+
+- **Grants are per schema.** Data Engineers (Development) and (Test) and the dev/test
+  service principals have only USE CATALOG on `virtus_lakehouse`. Schemas governance
+  clears for non-prod get USE SCHEMA + SELECT with
+  `.\scripts\setup-workspace-access.ps1 -Environment prod -ReadOnlySchemas <schema>,<schema>`
+  (pass the full list each time; the script adds and never revokes). Restricted schemas
+  get nothing. Never grant on the catalog itself: catalog grants inherit to every schema.
+- **Network:** `remote_storage_accounts` in `envs/dev` and `envs/test` tfvars gives
+  classic compute private endpoints to `stdatalakeproduksouth`, and
+  `setup-serverless-ncc.ps1` adds NCC rules for serverless (approved on the prod lake).
 
 ## What is deployed (test)
 
@@ -256,7 +292,8 @@ apart from giving it access to the state (step 1).
 ### 1. Bootstrap (once per environment)
 
 Each environment has its own state account in its own subscription:
-`bootstrap/dev` (`sttfstatedpdevuksouth`), `bootstrap/test` (`sttfstatedptestuksouth`).
+`bootstrap/dev` (`sttfstatedpdevuksouth`), `bootstrap/test` (`sttfstatedptestuksouth`),
+`bootstrap/prod` (`sttfstatedpproduksouth`).
 
 ```powershell
 cd bootstrap/<env>
@@ -298,12 +335,18 @@ terraform apply tfplan         # applies exactly what was reviewed
 ```powershell
 .\scripts\create-service-principals.ps1 -Environment <env>    # SP into the <env> Entra groups
 .\scripts\setup-serverless-ncc.ps1 -Environment <env> -AccountId 77591c64-25ed-4a12-afb9-8dcf68c0e712
+.\scripts\setup-workspace-access.ps1 -Environment <env> -ReadOnlyEnvironments @()  # groups into the Databricks account first
 .\scripts\setup-unity-catalog.ps1 -Environment <env>
 .\scripts\setup-landing-catalog.ps1 -Environment <env>
 .\scripts\setup-ai-catalog.ps1 -Environment prod               # prod only
-.\scripts\setup-workspace-access.ps1 -Environment <env>       # straight after the catalogs
+.\scripts\setup-workspace-access.ps1 -Environment <env>       # again, straight after the catalogs: bindings (+ prod: read-only to dev/test)
 .\scripts\setup-workspace-security.ps1 -Environment <env>
+.\scripts\setup-inference-table.ps1 -Environment prod -ModelService system.ai.claude-opus-5-5 -GrantManageTo <you>  # prod only, per model
 ```
+
+The first access run puts the groups and service principal into the Databricks account
+(the catalog grants need them there); its step 5 needs the catalogs, hence `@()` the
+first time.
 
 `setup-workspace-access.ps1` assigns the Databricks Administrators (ADMIN), Data
 Engineers and the service principal (USER) to the workspace, binds the

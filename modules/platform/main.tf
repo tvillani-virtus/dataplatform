@@ -333,7 +333,27 @@ locals {
     }
   }
 
-  private_endpoints = merge(local.ai_private_endpoints, {
+  # Other environments' storage this environment reads privately (e.g. the prod
+  # lake from dev/test): <account>-dfs-pep / <account>-blob-pep in this VNet.
+  # Auto-approved when whoever applies also has rights on the target account.
+  remote_private_endpoints = merge({}, [
+    for name, id in var.remote_storage_accounts : {
+      "remote-${name}-dfs" = {
+        name        = "${name}-dfs-pep"
+        resource_id = id
+        subresource = "dfs"
+        dns_zone    = "privatelink.dfs.core.windows.net"
+      }
+      "remote-${name}-blob" = {
+        name        = "${name}-blob-pep"
+        resource_id = id
+        subresource = "blob"
+        dns_zone    = "privatelink.blob.core.windows.net"
+      }
+    }
+  ]...)
+
+  private_endpoints = merge(local.ai_private_endpoints, local.remote_private_endpoints, {
     lakedfs = {
       name        = "${var.lake_storage_account_name}-dfs-pep"
       resource_id = azurerm_storage_account.lake.id

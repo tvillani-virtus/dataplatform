@@ -69,6 +69,7 @@ try {
     $lakeId      = $tf.lake_storage_account_id.value
     $landingId   = $tf.landing_storage_account_id.value
     $aiId        = $tf.ai_storage_account_id.value   # null unless the environment has the AI storage account (prod)
+    $remoteIds   = @($tf.remote_storage_account_ids.value | Where-Object { $_ }) # other environments' storage read from here (dev/test: the prod lake)
     $region      = $tf.location.value
     $suffix      = $tf.name_suffix.value
     if (-not ($workspaceId -and $lakeId -and $landingId -and $region -and $suffix)) { throw 'Missing Terraform outputs; run terraform apply in envs/<env> first.' }
@@ -103,7 +104,7 @@ try {
         # Dry run and the NCC doesn't exist yet: nothing more can be checked.
         $ws = Invoke-Dbx @('account', 'workspaces', 'get', $workspaceId)
         Write-Host "Workspace $workspaceId currently has NCC: $(if ($ws.network_connectivity_config_id) { $ws.network_connectivity_config_id } else { '(none)' })"
-        foreach ($id in @($lakeId, $landingId, $aiId | Where-Object { $_ })) {
+        foreach ($id in @(@($lakeId, $landingId, $aiId) + $remoteIds | Where-Object { $_ })) {
             foreach ($group in $GroupIds) { Write-Host "What if: would add a private endpoint rule $(($id -split '/')[-1]) $group, then approve it on the storage account." }
         }
         Write-Host "What if: would attach $nccName to workspace $workspaceId."
@@ -117,7 +118,10 @@ try {
     # these endpoints; the serverless jobs and pipelines that read landing do).
     # And the AI storage account where there is one (serverless reads of the AI
     # catalog; the gateway's logging itself doesn't use these).
-    $storageIds = @($lakeId, $landingId, $aiId | Where-Object { $_ })
+    # Plus other environments' storage read from here (dev/test read the prod
+    # lake through virtus_lakehouse, bound read-only); approving those needs
+    # rights on the other subscription too.
+    $storageIds = @(@($lakeId, $landingId, $aiId) + $remoteIds | Where-Object { $_ })
     function Get-AccountName($id) { ($id -split '/')[-1] }
 
     Write-Step '2. Private endpoint rules to the storage accounts'

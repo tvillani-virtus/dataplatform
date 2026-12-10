@@ -216,3 +216,16 @@ variable "ai_network_default_action" {
     error_message = "ai_network_default_action must be Allow or Deny."
   }
 }
+
+variable "remote_storage_accounts" {
+  description = <<-EOT
+    Storage accounts in OTHER environments that this environment's classic
+    compute must reach privately (name => resource ID), e.g. the prod data lake
+    for dev and test, which read virtus_lakehouse read-only. Gets dfs + blob
+    private endpoints in this VNet (registered in this VNet's private DNS zones).
+    Access is still decided by Unity Catalog: this environment's access connector
+    gets no rights on them.
+  EOT
+  type        = map(string)
+  default     = {}
+}
