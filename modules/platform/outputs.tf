@@ -38,3 +38,12 @@ output "key_vault_uri" {
 output "key_vault_id" {
   value = azurerm_key_vault.this.id
 }
+
+output "ai_storage_account_name" {
+  description = "AI storage account (null if not created)."
+  value       = try(azurerm_storage_account.ai[0].name, null)
+}
+
+output "ai_storage_account_id" {
+  value = try(azurerm_storage_account.ai[0].id, null)
+}

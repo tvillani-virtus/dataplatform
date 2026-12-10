@@ -112,8 +112,6 @@ Terraform Databricks provider is blocked by a Defender ASR rule on VIRTUS laptop
 | Catalog | `virtus_lakehouse_dev` | Managed tables (if any) go to `lakehouse/_managed/`. ALL PRIVILEGES: Databricks Administrators, Data Engineers |
 | External location | `el_landing_dev` | `abfss://zerobus@stlandingdevuksouth.dfs.core.windows.net/`. ALL PRIVILEGES: Databricks Administrators. Created by `scripts/setup-landing-catalog.ps1` |
 | Catalog | `virtus_landing_dev` | Zerobus Ingest target tables (managed, in `stlandingdevuksouth`). ALL PRIVILEGES: Databricks Administrators, Data Engineers |
-| External location | `el_ai_dev` | `abfss://ai-service@stdatalakedevuksouth.dfs.core.windows.net/`. Created by `scripts/setup-ai-catalog.ps1` |
-| Catalog | `virtus_ai_service_dev` | Unity Gateway inference tables (`agents.<model>_payload` for Opus, Sonnet and Haiku 5.5). Was `virtus_ai_service` until 10 December 2026 (the plain name is for prod). Logging stopped at the cutover: see "Known issue" below |
 
 All the catalogs are bound to the dev workspace only (ISOLATED). The new workspace's
 default catalog is `virtus_lakehouse_dev`.
@@ -153,23 +151,26 @@ deleted). Renaming a catalog breaks everything that names it, so don't hard-code
 names (use job or pipeline parameters) and keep view definitions in code so they
 can be recreated.
 
-**Model serving is prod only (decided 7 December 2026).** Test has no AI catalog.
-Catalog names are `<base>_<env>` and plain in prod: `virtus_lakehouse`,
-`virtus_landing`, `virtus_ai_service`. Dev's AI catalog was renamed
-`virtus_ai_service_dev` on 10 December 2026 to free the plain name for prod; the
-gateway inference settings followed the rename (they track the tables, not the name).
-The inference table setting is metastore-wide, so moving it to prod is a
-`setup-inference-table.ps1 -Environment prod -MoveFrom virtus_ai_service_dev.agents`
-(keeps the history). After that, requests made through the dev gateway are no longer
-logged, because the prod catalog is bound to the prod workspace.
+**Model serving is prod only (decided 7 December 2026).** Dev and test have no AI
+catalog. Catalog names are `<base>_<env>` and plain in prod: `virtus_lakehouse`,
+`virtus_landing`, `virtus_ai_service`.
 
-**Known issue (found 10 December 2026): gateway inference logging hasn't written
-anything since the dev cutover (7 December, 22:36 UTC).** The gateway's writer gets
-its table credential but its storage requests are refused by the data lake firewall
-(`Deny`): the old dev lake was `Allow`. Like Zerobus, the gateway writes from
-Databricks' own service, not through the workspace's NCC private endpoints. The AI
-catalog's storage must be reachable by it (a separate storage account like the
-landing one, or a network security perimeter) before logging works again, in dev or prod.
+**The AI catalog needs its own storage account.** The gateway writes its inference
+tables from Databricks' own service, not through the workspace's NCC private
+endpoints, so like Zerobus it can't get through the data lake's `Deny` firewall.
+This is how dev's logging broke: after the cutover on 7 December 2026 the new dev
+lake (`Deny`) refused every write, where the old one had been `Allow`. So in prod
+the AI catalog goes on `staiservice<env><location>` (Terraform: `ai_storage_enabled =
+true` in `envs/prod`, created by the platform module): Entra ID sign-in only, no shared
+keys, firewall `ai_network_default_action = "Allow"` for now, then `Deny` once a network
+security perimeter lets the gateway in. `setup-ai-catalog.ps1` and
+`setup-serverless-ncc.ps1` pick the account up from the Terraform outputs.
+
+Dev history (10 December 2026): the AI catalog was renamed `virtus_ai_service_dev`
+(the gateway settings followed the rename) and then, because its logging couldn't
+work on the dev lake, dropped with `el_ai_dev`, its files and the Opus, Sonnet and
+Haiku 5.5 inference settings. The models are still available through the dev
+gateway; only the logging is gone.
 
 For test/prod: `.\scripts\setup-unity-catalog.ps1 -Environment test`
 (uses your `az login`, or `-TokenFile <file>` for a token that is never printed;

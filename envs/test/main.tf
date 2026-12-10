@@ -82,6 +82,10 @@ module "platform" {
 
   landing_network_default_action = var.landing_network_default_action
 
+  # AI catalog storage (gateway inference tables), only where the AI catalog lives (prod).
+  ai_storage_account_name   = var.ai_storage_enabled ? "staiservice${local.name_suffix_compact}" : null
+  ai_network_default_action = var.ai_network_default_action
+
   allowed_cidrs            = concat(module.allowed_ips.cidrs, [for ip in var.temporary_allowed_ips : "${ip}/32"])
   allowed_storage_ip_rules = concat(module.allowed_ips.storage_ip_rules, var.temporary_allowed_ips)
   admin_object_ids         = var.platform_admin_object_ids

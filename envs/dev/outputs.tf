@@ -46,3 +46,11 @@ output "name_suffix" {
 output "key_vault_uri" {
   value = module.platform.key_vault_uri
 }
+
+output "ai_storage_account_name" {
+  value = module.platform.ai_storage_account_name
+}
+
+output "ai_storage_account_id" {
+  value = module.platform.ai_storage_account_id
+}

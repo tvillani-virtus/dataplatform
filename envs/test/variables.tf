@@ -84,3 +84,15 @@ variable "tags" {
   type    = map(string)
   default = {}
 }
+
+variable "ai_storage_enabled" {
+  description = "Create the AI storage account staiservice<env><location> for the AI catalog (prod only: models are served from prod)."
+  type        = bool
+  default     = false
+}
+
+variable "ai_network_default_action" {
+  description = "Firewall default for the AI storage account: Allow until a network security perimeter lets the gateway in; see modules/platform/variables.tf."
+  type        = string
+  default     = "Allow"
+}

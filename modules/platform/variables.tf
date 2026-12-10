@@ -183,3 +183,36 @@ variable "databricks_network" {
     container_nsg_association_id = string
   })
 }
+
+variable "ai_storage_account_name" {
+  description = <<-EOT
+    Separate storage account for the AI catalog (Unity Gateway inference tables),
+    staiservice<env><location>. null = not created (the AI catalog, if any, uses the
+    data lake's ai-service container). Needed because the gateway writes its
+    inference tables from Databricks' own service, not through the workspace's
+    private endpoints, so it can't reach a storage account whose firewall is Deny.
+  EOT
+  type        = string
+  default     = null
+}
+
+variable "ai_containers" {
+  description = "Containers to create in the AI storage account."
+  type        = list(string)
+  default     = ["ai-service"]
+}
+
+variable "ai_network_default_action" {
+  description = <<-EOT
+    Firewall default for the AI storage account. Allow for now (the gateway's
+    inference logging needs it), Entra ID sign-in only, no shared keys. Switch to
+    Deny once a network security perimeter lets the gateway in.
+  EOT
+  type        = string
+  default     = "Deny"
+
+  validation {
+    condition     = contains(["Allow", "Deny"], var.ai_network_default_action)
+    error_message = "ai_network_default_action must be Allow or Deny."
+  }
+}

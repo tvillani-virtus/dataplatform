@@ -68,6 +68,7 @@ try {
     $workspaceId = [string]$tf.databricks_workspace_id.value
     $lakeId      = $tf.lake_storage_account_id.value
     $landingId   = $tf.landing_storage_account_id.value
+    $aiId        = $tf.ai_storage_account_id.value   # null unless the environment has the AI storage account (prod)
     $region      = $tf.location.value
     $suffix      = $tf.name_suffix.value
     if (-not ($workspaceId -and $lakeId -and $landingId -and $region -and $suffix)) { throw 'Missing Terraform outputs; run terraform apply in envs/<env> first.' }
@@ -102,7 +103,7 @@ try {
         # Dry run and the NCC doesn't exist yet: nothing more can be checked.
         $ws = Invoke-Dbx @('account', 'workspaces', 'get', $workspaceId)
         Write-Host "Workspace $workspaceId currently has NCC: $(if ($ws.network_connectivity_config_id) { $ws.network_connectivity_config_id } else { '(none)' })"
-        foreach ($id in @($lakeId, $landingId)) {
+        foreach ($id in @($lakeId, $landingId, $aiId | Where-Object { $_ })) {
             foreach ($group in $GroupIds) { Write-Host "What if: would add a private endpoint rule $(($id -split '/')[-1]) $group, then approve it on the storage account." }
         }
         Write-Host "What if: would attach $nccName to workspace $workspaceId."
@@ -114,7 +115,9 @@ try {
     # --- 2. Private endpoint rules ----------------------------------------
     # Data lake, plus the Zerobus landing account (Zerobus itself doesn't use
     # these endpoints; the serverless jobs and pipelines that read landing do).
-    $storageIds = @($lakeId, $landingId)
+    # And the AI storage account where there is one (serverless reads of the AI
+    # catalog; the gateway's logging itself doesn't use these).
+    $storageIds = @($lakeId, $landingId, $aiId | Where-Object { $_ })
     function Get-AccountName($id) { ($id -split '/')[-1] }
 
     Write-Step '2. Private endpoint rules to the storage accounts'

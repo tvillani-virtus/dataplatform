@@ -128,6 +128,69 @@ resource "azurerm_storage_container" "landing" {
 }
 
 # =====================================================================
+# AI storage (Unity Gateway inference tables), optional
+# =====================================================================
+
+# Same hardening as the landing account (Entra ID only, no shared keys, no
+# public containers). The gateway writes the inference tables from Databricks'
+# own service, not through the workspace's private endpoints, so this account's
+# firewall default is a variable: Allow until a network security perimeter lets
+# the gateway in (then Deny). Created only when ai_storage_account_name is set.
+resource "azurerm_storage_account" "ai" {
+  count = var.ai_storage_account_name == null ? 0 : 1
+
+  name                            = var.ai_storage_account_name
+  resource_group_name             = var.resource_group_name
+  location                        = var.location
+  account_kind                    = "StorageV2"
+  account_tier                    = "Standard"
+  account_replication_type        = var.lake_replication_type
+  is_hns_enabled                  = true
+  min_tls_version                 = "TLS1_2"
+  shared_access_key_enabled       = false
+  default_to_oauth_authentication = true
+  allow_nested_items_to_be_public = false
+  local_user_enabled              = false
+  public_network_access_enabled   = true
+
+  network_rules {
+    default_action = var.ai_network_default_action
+    bypass         = ["AzureServices"]
+    ip_rules       = var.allowed_storage_ip_rules
+
+    private_link_access {
+      endpoint_resource_id = azurerm_databricks_access_connector.this.id
+    }
+  }
+
+  blob_properties {
+    delete_retention_policy {
+      days = 7
+    }
+
+    container_delete_retention_policy {
+      days = 7
+    }
+  }
+
+  tags = var.tags
+
+  lifecycle {
+    # As for the lake: Defender for Cloud adds its own rule here.
+    ignore_changes = [network_rules[0].private_link_access]
+  }
+}
+
+#   ai-service - managed storage of the AI catalog
+resource "azurerm_storage_container" "ai" {
+  for_each = var.ai_storage_account_name == null ? toset([]) : toset(var.ai_containers)
+
+  name                  = each.value
+  storage_account_id    = azurerm_storage_account.ai[0].id
+  container_access_type = "private"
+}
+
+# =====================================================================
 # Key Vault
 # =====================================================================
 
@@ -176,6 +239,14 @@ resource "azurerm_role_assignment" "connector_lake" {
 
 resource "azurerm_role_assignment" "connector_landing" {
   scope                = azurerm_storage_account.landing.id
+  role_definition_name = "Storage Blob Data Contributor"
+  principal_id         = azurerm_databricks_access_connector.this.identity[0].principal_id
+}
+
+resource "azurerm_role_assignment" "connector_ai" {
+  count = var.ai_storage_account_name == null ? 0 : 1
+
+  scope                = azurerm_storage_account.ai[0].id
   role_definition_name = "Storage Blob Data Contributor"
   principal_id         = azurerm_databricks_access_connector.this.identity[0].principal_id
 }
@@ -245,7 +316,24 @@ resource "time_sleep" "workspace_ready" {
 # Named after the resource they connect to: <resource>[-<service>]-pep, with
 # the network interface <endpoint>-nic.
 locals {
-  private_endpoints = {
+  # Classic compute reaches the AI account privately too (the gateway's logging
+  # doesn't use these).
+  ai_private_endpoints = var.ai_storage_account_name == null ? {} : {
+    aidfs = {
+      name        = "${var.ai_storage_account_name}-dfs-pep"
+      resource_id = azurerm_storage_account.ai[0].id
+      subresource = "dfs"
+      dns_zone    = "privatelink.dfs.core.windows.net"
+    }
+    aiblob = {
+      name        = "${var.ai_storage_account_name}-blob-pep"
+      resource_id = azurerm_storage_account.ai[0].id
+      subresource = "blob"
+      dns_zone    = "privatelink.blob.core.windows.net"
+    }
+  }
+
+  private_endpoints = merge(local.ai_private_endpoints, {
     lakedfs = {
       name        = "${var.lake_storage_account_name}-dfs-pep"
       resource_id = azurerm_storage_account.lake.id
@@ -284,7 +372,7 @@ locals {
       subresource = "databricks_ui_api"
       dns_zone    = "privatelink.azuredatabricks.net"
     }
-  }
+  })
 }
 
 resource "azurerm_private_endpoint" "this" {

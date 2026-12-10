@@ -2,9 +2,11 @@
 .SYNOPSIS
   Creates the managed catalog for AI services (model services, AI functions,
   inference tables) with the Databricks CLI:
-    - external location el_ai_<env>   (the "ai-service" container in our data
-                                       lake, created by Terraform: platform
-                                       module, lake_containers)
+    - external location el_ai_<env>   (the "ai-service" container of the AI
+                                       storage account staiservice<env><location>
+                                       when Terraform created one (envs/<env>
+                                       ai_storage_enabled, prod), otherwise of the
+                                       data lake)
     - catalog   virtus_ai_service      (prod) / virtus_ai_service_<env> (dev; no AI catalog in test)
                                        managed: Databricks stores all its tables
                                        and volumes in ai-service; nothing goes
@@ -30,8 +32,7 @@
   uses, the external location and the default catalog name.
 
 .EXAMPLE
-  .\scripts\setup-ai-catalog.ps1 -Environment dev
-  .\scripts\setup-ai-catalog.ps1 -Environment test
+  .\scripts\setup-ai-catalog.ps1 -Environment prod   # prod only: models are served from prod
 #>
 [CmdletBinding(SupportsShouldProcess)]
 param(
@@ -82,7 +83,10 @@ try {
     Write-Step "Reading Terraform outputs for $Environment"
     $tf = terraform "-chdir=$tfDir" output -json | ConvertFrom-Json
     $workspaceUrl = $tf.databricks_workspace_url.value
-    $lakeAccount  = $tf.lake_storage_account_name.value
+    # The AI storage account if there is one (the gateway writes the inference
+    # tables from Databricks' own service, which can't get through the data
+    # lake's Deny firewall), otherwise the data lake.
+    $lakeAccount  = if ($tf.ai_storage_account_name.value) { $tf.ai_storage_account_name.value } else { $tf.lake_storage_account_name.value }
     if (-not ($workspaceUrl -and $lakeAccount)) { throw 'Missing Terraform outputs; run terraform init/apply in envs/<env> first.' }
 
     $credentialName = "sc_lakehouse_$Environment$NameSuffix"
