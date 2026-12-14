@@ -47,3 +47,8 @@ output "ai_storage_account_name" {
 output "ai_storage_account_id" {
   value = try(azurerm_storage_account.ai[0].id, null)
 }
+
+output "log_analytics_workspace_id" {
+  description = "Log Analytics workspace of the network security perimeter (null if none)."
+  value       = try(azurerm_log_analytics_workspace.this[0].id, null)
+}

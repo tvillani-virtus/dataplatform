@@ -79,7 +79,7 @@ Catalog names are plain in prod. Not yet used for project data.
 | Item | Prod |
 |---|---|
 | State | `rg-tfstate-prod-uksouth` / `sttfstatedpproduksouth` (`bootstrap/prod`) |
-| Platform | `rg-central-prod-uksouth` (`envs/prod`, 54 resources): `vnet-central-prod-uksouth`, `stdatalakeproduksouth`, `stlandingproduksouth` (firewall Allow, for Zerobus), `staiserviceproduksouth` (AI catalog, firewall Allow for the gateway), `kv-central-prod-uksouth` (**purge protection on**), `dbac-central-prod-uksouth` |
+| Platform | `rg-central-prod-uksouth` (`envs/prod`, 62 resources): `vnet-central-prod-uksouth`, `stdatalakeproduksouth`, `stlandingproduksouth` (firewall Allow, for Zerobus), `staiserviceproduksouth` (AI catalog, firewall Deny + network security perimeter `nsp-central-prod-uksouth`, see Model serving below), `kv-central-prod-uksouth` (**purge protection on**), `dbac-central-prod-uksouth`, `log-central-prod-uksouth` (perimeter logs) |
 | Workspace | `dbw-central-prod-uksouth`, ID 7405605053811178, https://adb-7405605053811178.18.azuredatabricks.net. Compliance security profile (standard None), enhanced security monitoring, automatic cluster update |
 | Serverless | NCC `ncc-central-prod-uksouth` (d429330f-71a5-4848-aeae-d336df9faab1): dfs + blob private endpoints to the lake, landing and AI accounts. Serverless Starter Warehouse a8acb1e7a781c6e7 |
 | Unity Catalog | `sc_lakehouse_prod`; `el_lakehouse_prod` + `virtus_lakehouse` (default catalog); `el_landing_prod` + `virtus_landing`; `el_ai_prod` + `virtus_ai_service` (schema `agents`). All bound to the prod workspace, except `virtus_lakehouse`, also bound **read-only** to dev and test (below) |
@@ -198,9 +198,30 @@ This is how dev's logging broke: after the cutover on 7 December 2026 the new de
 lake (`Deny`) refused every write, where the old one had been `Allow`. So in prod
 the AI catalog goes on `staiservice<env><location>` (Terraform: `ai_storage_enabled =
 true` in `envs/prod`, created by the platform module): Entra ID sign-in only, no shared
-keys, firewall `ai_network_default_action = "Allow"` for now, then `Deny` once a network
-security perimeter lets the gateway in. `setup-ai-catalog.ps1` and
-`setup-serverless-ncc.ps1` pick the account up from the Terraform outputs.
+keys. `setup-ai-catalog.ps1` and `setup-serverless-ncc.ps1` pick the account up from
+the Terraform outputs.
+
+**Network security perimeter (prod, since 10 December 2026).** The AI account's firewall
+is `Deny` (VIRTUS IPs only) and network security perimeter `nsp-central-prod-uksouth`
+lets in what the gateway needs (`ai_network_security_perimeter_mode` in `envs/prod`).
+It is in transition mode (`Learning` in Terraform): the perimeter's rules are checked
+first and the storage firewall's own rules still apply. Its rules, from what the logs
+showed while it only logged:
+
+| Rule | Lets in | Why |
+|---|---|---|
+| `allow-databricks-serverless` | service tag `AzureDatabricksServerless.UKSouth` | The gateway writes the inference tables from Databricks serverless over the public endpoint (e.g. 51.140.90.9), not through the NCC |
+| `allow-platform-subscription` | managed identities in the prod subscription | Access connector (user delegation keys, queues) and the Defender for Storage malware scanner |
+| `allow-virtus-ips` | VIRTUS IP ranges | People, as on the firewall |
+
+The service tag covers all Databricks serverless in UK South, not only ours, so the
+real control there is Entra ID plus Unity Catalog credentials. Private endpoint traffic
+(classic compute, the NCC) isn't affected. Logs go to Log Analytics workspace
+`log-central-prod-uksouth` (`NSPAccessLogs`); check it for `NspPublicInbound*Denied`
+after any change. Verified 14 December 2026: a Playground request was logged with the
+firewall closed. Only Playground requests have been logged so far; calls through the
+`databricks-claude-*` serving endpoints and `ai_query` weren't. The same pattern is the
+planned route for Zerobus on the landing account.
 
 Dev history (10 December 2026): the AI catalog was renamed `virtus_ai_service_dev`
 (the gateway settings followed the rename) and then, because its logging couldn't

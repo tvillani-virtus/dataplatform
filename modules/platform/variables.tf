@@ -217,6 +217,23 @@ variable "ai_network_default_action" {
   }
 }
 
+variable "databricks_serverless_service_tag" {
+  description = "Service tag of Databricks serverless in this region, allowed in by the network security perimeter."
+  type        = string
+  default     = "AzureDatabricksServerless.UKSouth"
+}
+
+variable "ai_network_security_perimeter_mode" {
+  description = "Network security perimeter around the AI storage account: null (none), Learning (logs only, the firewall decides) or Enforced (the perimeter's rules replace the firewall). Also creates Log Analytics workspace log-central-<env>-<location> for its logs."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.ai_network_security_perimeter_mode == null ? true : contains(["Learning", "Enforced"], var.ai_network_security_perimeter_mode)
+    error_message = "ai_network_security_perimeter_mode must be null, Learning or Enforced."
+  }
+}
+
 variable "remote_storage_accounts" {
   description = <<-EOT
     Storage accounts in OTHER environments that this environment's classic

@@ -190,6 +190,103 @@ resource "azurerm_storage_container" "ai" {
   container_access_type = "private"
 }
 
+# Network security perimeter around the AI storage account, so its firewall can
+# be closed while the gateway still writes the inference tables. Off unless
+# ai_network_security_perimeter_mode is set:
+#   Learning - the storage firewall still decides; the perimeter only logs what
+#              it would allow or deny (to Log Analytics), to find the rules needed
+#   Enforced - the perimeter's rules replace the storage firewall for public traffic
+# Private endpoint traffic (classic compute, the serverless NCC) isn't affected.
+locals {
+  ai_nsp = var.ai_storage_account_name != null && var.ai_network_security_perimeter_mode != null
+}
+
+resource "azurerm_log_analytics_workspace" "this" {
+  count = local.ai_nsp ? 1 : 0
+
+  name                = "log-central-${var.name_suffix}"
+  resource_group_name = var.resource_group_name
+  location            = var.location
+  sku                 = "PerGB2018"
+  retention_in_days   = 30
+
+  tags = var.tags
+}
+
+resource "azurerm_network_security_perimeter" "this" {
+  count = local.ai_nsp ? 1 : 0
+
+  name                = "nsp-central-${var.name_suffix}"
+  resource_group_name = var.resource_group_name
+  location            = var.location
+
+  tags = var.tags
+}
+
+resource "azurerm_network_security_perimeter_profile" "ai" {
+  count = local.ai_nsp ? 1 : 0
+
+  name                          = "ai-service"
+  network_security_perimeter_id = azurerm_network_security_perimeter.this[0].id
+}
+
+# People: the same VIRTUS IP ranges as the storage firewall.
+resource "azurerm_network_security_perimeter_access_rule" "ai_allowed_ips" {
+  count = local.ai_nsp ? 1 : 0
+
+  name                                  = "allow-virtus-ips"
+  network_security_perimeter_profile_id = azurerm_network_security_perimeter_profile.ai[0].id
+  direction                             = "Inbound"
+  address_prefixes                      = var.allowed_cidrs
+}
+
+# Managed identities in this subscription: the access connector (user delegation
+# keys, queues) and the Defender for Storage malware scanner (seen 10 Dec 2026).
+resource "azurerm_network_security_perimeter_access_rule" "ai_subscription" {
+  count = local.ai_nsp ? 1 : 0
+
+  name                                  = "allow-platform-subscription"
+  network_security_perimeter_profile_id = azurerm_network_security_perimeter_profile.ai[0].id
+  direction                             = "Inbound"
+  subscription_ids                      = ["/subscriptions/${data.azurerm_client_config.current.subscription_id}"]
+}
+
+# Databricks serverless in this region: the gateway writes the inference tables
+# from here over the public endpoint (seen 10 Dec 2026: PutBlob from 51.140.90.9,
+# in AzureDatabricksServerless.UKSouth), not through the NCC. Databricks
+# recommends the same rule for Zerobus. Covers all Databricks serverless in the
+# region, not only ours: Entra ID + Unity Catalog credentials remain the real
+# control.
+resource "azurerm_network_security_perimeter_access_rule" "ai_databricks_serverless" {
+  count = local.ai_nsp ? 1 : 0
+
+  name                                  = "allow-databricks-serverless"
+  network_security_perimeter_profile_id = azurerm_network_security_perimeter_profile.ai[0].id
+  direction                             = "Inbound"
+  service_tags                          = [var.databricks_serverless_service_tag]
+}
+
+resource "azurerm_network_security_perimeter_association" "ai" {
+  count = local.ai_nsp ? 1 : 0
+
+  name                                  = var.ai_storage_account_name
+  network_security_perimeter_profile_id = azurerm_network_security_perimeter_profile.ai[0].id
+  resource_id                           = azurerm_storage_account.ai[0].id
+  access_mode                           = var.ai_network_security_perimeter_mode
+}
+
+resource "azurerm_monitor_diagnostic_setting" "nsp" {
+  count = local.ai_nsp ? 1 : 0
+
+  name                       = "to-${azurerm_log_analytics_workspace.this[0].name}"
+  target_resource_id         = azurerm_network_security_perimeter.this[0].id
+  log_analytics_workspace_id = azurerm_log_analytics_workspace.this[0].id
+
+  enabled_log {
+    category_group = "allLogs"
+  }
+}
+
 # =====================================================================
 # Key Vault
 # =====================================================================

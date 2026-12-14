@@ -59,3 +59,7 @@ output "remote_storage_account_ids" {
   description = "Other environments' storage accounts this one reaches privately (setup-serverless-ncc.ps1 adds NCC rules for them too)."
   value       = values(var.remote_storage_accounts)
 }
+
+output "log_analytics_workspace_id" {
+  value = module.platform.log_analytics_workspace_id
+}

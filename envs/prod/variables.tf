@@ -97,6 +97,12 @@ variable "ai_network_default_action" {
   default     = "Allow"
 }
 
+variable "ai_network_security_perimeter_mode" {
+  description = "Network security perimeter around the AI storage account: null (none), Learning or Enforced; see modules/platform/variables.tf."
+  type        = string
+  default     = null
+}
+
 variable "key_vault_purge_protection" {
   description = "Key Vault purge protection: on in prod (can't be switched off once on), off in dev/test so they can be rebuilt."
   type        = bool

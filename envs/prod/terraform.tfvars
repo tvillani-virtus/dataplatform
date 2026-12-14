@@ -46,10 +46,15 @@ key_vault_purge_protection = true
 landing_network_default_action = "Allow"
 
 # AI catalog storage staiserviceproduksouth (gateway inference tables): the gateway
-# writes from Databricks' own service, so the firewall is Allow (Entra ID only) for
-# now; switch to "Deny" once a network security perimeter lets the gateway in.
-ai_storage_enabled        = true
-ai_network_default_action = "Allow"
+# writes from Databricks serverless over the public endpoint, not through the NCC.
+# Firewall Deny (VIRTUS IPs only); the network security perimeter nsp-central-prod-uksouth,
+# in transition ("Learning") mode, lets in what the firewall doesn't: Databricks
+# serverless UK South (the gateway) and managed identities in this subscription
+# (access connector, Defender scanner). In transition mode the firewall still
+# applies too; "Enforced" would replace it with the perimeter's rules alone.
+ai_storage_enabled                 = true
+ai_network_default_action          = "Deny"
+ai_network_security_perimeter_mode = "Learning"
 
 tags = {
   company = "VIRTUS"

@@ -83,8 +83,9 @@ module "platform" {
   landing_network_default_action = var.landing_network_default_action
 
   # AI catalog storage (gateway inference tables), only where the AI catalog lives (prod).
-  ai_storage_account_name   = var.ai_storage_enabled ? "staiservice${local.name_suffix_compact}" : null
-  ai_network_default_action = var.ai_network_default_action
+  ai_storage_account_name            = var.ai_storage_enabled ? "staiservice${local.name_suffix_compact}" : null
+  ai_network_default_action          = var.ai_network_default_action
+  ai_network_security_perimeter_mode = var.ai_network_security_perimeter_mode
 
   key_vault_purge_protection = var.key_vault_purge_protection
 
