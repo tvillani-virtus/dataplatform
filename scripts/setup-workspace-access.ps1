@@ -18,11 +18,12 @@
        Databricks). Access: Data Engineers MANAGE, the service principal READ,
        plus whoever creates the scope. Needs: the AzureDatabricks app with Key
        Vault Secrets User on the vault (Terraform) and an Entra user sign-in.
-    5. Prod only (by default): binds virtus_lakehouse READ-ONLY to the dev and
+    5. Prod only (by default): binds virtus_lakehouse and virtus_landing READ-ONLY to the dev and
        test workspaces and gives their Data Engineers groups and service
-       principals USE CATALOG; -ReadOnlySchemas adds USE SCHEMA + SELECT on the
+       principals USE CATALOG; -ReadOnlySchemas (<schema> = lakehouse,
+       <catalog>.<schema> = either catalog) adds USE SCHEMA + SELECT on the
        schemas governance has cleared (restricted schemas get nothing). Nothing
-       in dev/test can write to it. The network route is separate: dev/test
+       in dev/test can write to them. The network route is separate: dev/test
        Terraform remote_storage_accounts + their NCC rules.
 
 .DESCRIPTION
@@ -65,7 +66,7 @@ param(
     # Step 5 (prod): environments whose engineers and service principal may read
     # this environment's lakehouse catalog. Default: dev and test for prod, none otherwise.
     [string[]] $ReadOnlyEnvironments,
-    [string[]] $ReadOnlySchemas = @()   # schemas of the lakehouse cleared for those environments
+    [string[]] $ReadOnlySchemas = @()   # cleared for those environments: <schema> (lakehouse) or <catalog>.<schema>
 )
 
 $ErrorActionPreference = 'Stop'
@@ -296,49 +297,63 @@ try {
     }
 
     # =====================================================================
-    # 5. Read-only access to this environment's lakehouse from other ones
+    # 5. Read-only access to this environment's lakehouse and landing catalogs
+    #    from other ones
     # =====================================================================
     if ($ReadOnlyEnvironments) {
-        $lakehouse = & { if ($Environment -eq 'prod') { 'virtus_lakehouse' } else { "virtus_lakehouse_$Environment" } }
-        Write-Step "5. $lakehouse read-only from $($ReadOnlyEnvironments -join ', ')"
-        $bindings = Invoke-Dbx @('workspace-bindings', 'get-bindings', 'catalog', $lakehouse) -AllowNotFound
-        $list = if ($bindings -and ($bindings.PSObject.Properties.Name -contains 'bindings')) { $bindings.bindings } else { $bindings }
-        foreach ($other in $ReadOnlyEnvironments) {
-            $otherLabel = @{ dev = 'Development'; test = 'Test'; prod = 'Production' }[$other]
-            $otherTf = terraform "-chdir=$(Join-Path $repoRoot "envs/$other")" output -json | ConvertFrom-Json
-            $otherWs = [long]$otherTf.databricks_workspace_id.value
-            if (-not $otherWs) { throw "Missing Terraform output databricks_workspace_id for envs/$other." }
-
-            # Read-only binding: nothing running in the other workspace can write to
-            # this catalog, whatever its grants.
-            $have = @($list) | Where-Object { "$($_.workspace_id)" -eq "$otherWs" }
-            if ($have) { Write-Host "$other workspace $otherWs : already bound ($($have.binding_type))." }
-            elseif ($PSCmdlet.ShouldProcess($lakehouse, "Bind read-only to the $other workspace $otherWs")) {
-                $json = Write-JsonFile 'robind.json' @{ add = @(@{ workspace_id = $otherWs; binding_type = 'BINDING_TYPE_READ_ONLY' }) }
-                Invoke-Dbx @('workspace-bindings', 'update-bindings', 'catalog', $lakehouse, '--json', $json) | Out-Null
-                Write-Host "$other workspace $otherWs : bound read-only."
+        $roCatalogs = foreach ($base in 'virtus_lakehouse', 'virtus_landing') { if ($Environment -eq 'prod') { $base } else { "${base}_$Environment" } }
+        # -ReadOnlySchemas: "<schema>" = a lakehouse schema; "<catalog>.<schema>" = a
+        # schema of one of the catalogs above (e.g. virtus_landing.bronze_x in prod).
+        $roSchemas = foreach ($s in $ReadOnlySchemas) {
+            if ($s -match '^([a-z0-9_]+)\.([a-z0-9_]+)$') {
+                if ($Matches[1] -notin $roCatalogs) { throw "-ReadOnlySchemas: $s isn't in $($roCatalogs -join ' or ')." }
+                $s
             }
+            elseif ($s -match '^[a-z0-9_]+$') { "$($roCatalogs[0]).$s" }
+            else { throw "-ReadOnlySchemas: '$s' isn't <schema> or <catalog>.<schema>." }
+        }
+        foreach ($roCatalog in $roCatalogs) {
+            Write-Step "5. $roCatalog read-only from $($ReadOnlyEnvironments -join ', ')"
+            if (-not (Invoke-Dbx @('catalogs', 'get', $roCatalog) -AllowNotFound)) { Write-Host "$roCatalog doesn't exist, skipped."; continue }
+            $bindings = Invoke-Dbx @('workspace-bindings', 'get-bindings', 'catalog', $roCatalog) -AllowNotFound
+            $list = if ($bindings -and ($bindings.PSObject.Properties.Name -contains 'bindings')) { $bindings.bindings } else { $bindings }
+            foreach ($other in $ReadOnlyEnvironments) {
+                $otherLabel = @{ dev = 'Development'; test = 'Test'; prod = 'Production' }[$other]
+                $otherTf = terraform "-chdir=$(Join-Path $repoRoot "envs/$other")" output -json | ConvertFrom-Json
+                $otherWs = [long]$otherTf.databricks_workspace_id.value
+                if (-not $otherWs) { throw "Missing Terraform output databricks_workspace_id for envs/$other." }
 
-            # USE CATALOG on the catalog; USE SCHEMA + SELECT only on the schemas
-            # governance has cleared for non-prod (restricted schemas get nothing).
-            $otherSp = Get-EntraSp "sp-databricks-$other-uksouth"
-            foreach ($p in @("Data Platform ($otherLabel) - Data Engineers", $otherSp.appId)) {
-                $label = if ($p -eq $otherSp.appId) { "sp-databricks-$other-uksouth" } else { $p }
-                if ($PSCmdlet.ShouldProcess($lakehouse, "Grant USE CATALOG to $label")) {
-                    $json = Write-JsonFile 'rogrant.json' @{ changes = @(@{ principal = $p; add = @('USE_CATALOG') }) }
-                    Invoke-Dbx @('grants', 'update', 'catalog', $lakehouse, '--json', $json) | Out-Null
-                    Write-Host "$label : USE CATALOG on $lakehouse."
+                # Read-only binding: nothing running in the other workspace can write to
+                # this catalog, whatever its grants.
+                $have = @($list) | Where-Object { "$($_.workspace_id)" -eq "$otherWs" }
+                if ($have) { Write-Host "$other workspace $otherWs : already bound ($($have.binding_type))." }
+                elseif ($PSCmdlet.ShouldProcess($roCatalog, "Bind read-only to the $other workspace $otherWs")) {
+                    $json = Write-JsonFile 'robind.json' @{ add = @(@{ workspace_id = $otherWs; binding_type = 'BINDING_TYPE_READ_ONLY' }) }
+                    Invoke-Dbx @('workspace-bindings', 'update-bindings', 'catalog', $roCatalog, '--json', $json) | Out-Null
+                    Write-Host "$other workspace $otherWs : bound read-only."
                 }
-                foreach ($schema in $ReadOnlySchemas) {
-                    if ($PSCmdlet.ShouldProcess("$lakehouse.$schema", "Grant USE SCHEMA, SELECT to $label")) {
-                        $json = Write-JsonFile 'rogrant.json' @{ changes = @(@{ principal = $p; add = @('USE_SCHEMA', 'SELECT') }) }
-                        Invoke-Dbx @('grants', 'update', 'schema', "$lakehouse.$schema", '--json', $json) | Out-Null
-                        Write-Host "$label : USE SCHEMA, SELECT on $lakehouse.$schema."
+
+                # USE CATALOG on the catalog; USE SCHEMA + SELECT only on the schemas
+                # governance has cleared for non-prod (restricted schemas get nothing).
+                $otherSp = Get-EntraSp "sp-databricks-$other-uksouth"
+                foreach ($p in @("Data Platform ($otherLabel) - Data Engineers", $otherSp.appId)) {
+                    $label = if ($p -eq $otherSp.appId) { "sp-databricks-$other-uksouth" } else { $p }
+                    if ($PSCmdlet.ShouldProcess($roCatalog, "Grant USE CATALOG to $label")) {
+                        $json = Write-JsonFile 'rogrant.json' @{ changes = @(@{ principal = $p; add = @('USE_CATALOG') }) }
+                        Invoke-Dbx @('grants', 'update', 'catalog', $roCatalog, '--json', $json) | Out-Null
+                        Write-Host "$label : USE CATALOG on $roCatalog."
+                    }
+                    foreach ($schema in @($roSchemas | Where-Object { $_ -like "$roCatalog.*" })) {
+                        if ($PSCmdlet.ShouldProcess($schema, "Grant USE SCHEMA, SELECT to $label")) {
+                            $json = Write-JsonFile 'rogrant.json' @{ changes = @(@{ principal = $p; add = @('USE_SCHEMA', 'SELECT') }) }
+                            Invoke-Dbx @('grants', 'update', 'schema', $schema, '--json', $json) | Out-Null
+                            Write-Host "$label : USE SCHEMA, SELECT on $schema."
+                        }
                     }
                 }
             }
         }
-        if (-not $ReadOnlySchemas) { Write-Host 'No schemas cleared yet: add them with -ReadOnlySchemas <schema>,<schema> (USE SCHEMA + SELECT for the same principals).' }
+        if (-not $ReadOnlySchemas) { Write-Host 'No schemas cleared yet: add them with -ReadOnlySchemas <schema>,<catalog>.<schema> (USE SCHEMA + SELECT for the same principals).' }
         Write-Host "Reads also need the network route: the other environment's Terraform remote_storage_accounts (private endpoints) and its NCC rules (setup-serverless-ncc.ps1)."
     }
 

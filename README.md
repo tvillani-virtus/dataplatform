@@ -82,7 +82,7 @@ Catalog names are plain in prod. Not yet used for project data.
 | Platform | `rg-central-prod-uksouth` (`envs/prod`, 62 resources): `vnet-central-prod-uksouth`, `stdatalakeproduksouth`, `stlandingproduksouth` (firewall Allow, for Zerobus), `staiserviceproduksouth` (AI catalog, firewall Deny + network security perimeter `nsp-central-prod-uksouth`, see Model serving below), `kv-central-prod-uksouth` (**purge protection on**), `dbac-central-prod-uksouth`, `log-central-prod-uksouth` (perimeter logs) |
 | Workspace | `dbw-central-prod-uksouth`, ID 7405605053811178, https://adb-7405605053811178.18.azuredatabricks.net. Compliance security profile (standard None), enhanced security monitoring, automatic cluster update |
 | Serverless | NCC `ncc-central-prod-uksouth` (d429330f-71a5-4848-aeae-d336df9faab1): dfs + blob private endpoints to the lake, landing and AI accounts. Serverless Starter Warehouse a8acb1e7a781c6e7 |
-| Unity Catalog | `sc_lakehouse_prod`; `el_lakehouse_prod` + `virtus_lakehouse` (default catalog); `el_landing_prod` + `virtus_landing`; `el_ai_prod` + `virtus_ai_service` (schema `agents`). All bound to the prod workspace, except `virtus_lakehouse`, also bound **read-only** to dev and test (below) |
+| Unity Catalog | `sc_lakehouse_prod`; `el_lakehouse_prod` + `virtus_lakehouse` (default catalog); `el_landing_prod` + `virtus_landing`; `el_ai_prod` + `virtus_ai_service` (schema `agents`). All bound to the prod workspace; `virtus_lakehouse` and `virtus_landing` also bound **read-only** to dev and test (below) |
 | AI | Inference tables for `system.ai.claude-opus-5-5`, `-sonnet-5-5`, `-haiku-5-5` in `virtus_ai_service.agents.<model>_payload` (gateway setting is metastore-wide; only requests made through prod are logged) |
 | Access | Databricks Administrators (Production) ADMIN, Data Engineers (Production) and `sp-databricks-prod-uksouth` USER; the service principal is in the Production Data Platform Engineers, Data Engineers and Databricks Administrators groups |
 | Security | VIRTUS compute policies, Personal Compute restricted, weekly automatic cluster update, `system.access`; **personal access tokens off** |
@@ -90,21 +90,30 @@ Catalog names are plain in prod. Not yet used for project data.
 
 ### Prod data from dev and test (read-only, no copies)
 
-Dev and test read the prod lakehouse live: `virtus_lakehouse` is bound
-`BINDING_TYPE_READ_ONLY` to the dev and test workspaces, so nothing running there can
-write to it, whatever its grants (checked 10 December 2026: SELECT works, INSERT fails
-with "designated as read-only in current workspace", and path access to the prod lake
-fails because `el_lakehouse_prod` stays bound to prod).
+Dev and test read the prod lakehouse and the prod landing catalog live:
+`virtus_lakehouse` and `virtus_landing` are bound `BINDING_TYPE_READ_ONLY` to the dev and
+test workspaces, so nothing running there can write to them, whatever their grants
+(checked 10 December 2026 for the lakehouse and 15 December 2026 for landing: SELECT
+works, INSERT fails with "designated as read-only in current workspace", and path
+access to the prod storage fails because `el_lakehouse_prod` / `el_landing_prod` stay
+bound to prod).
 
 - **Grants are per schema.** Data Engineers (Development) and (Test) and the dev/test
-  service principals have only USE CATALOG on `virtus_lakehouse`. Schemas governance
-  clears for non-prod get USE SCHEMA + SELECT with
-  `.\scripts\setup-workspace-access.ps1 -Environment prod -ReadOnlySchemas <schema>,<schema>`
-  (pass the full list each time; the script adds and never revokes). Restricted schemas
-  get nothing. Never grant on the catalog itself: catalog grants inherit to every schema.
+  service principals have only USE CATALOG on both catalogs. Schemas governance clears
+  for non-prod get USE SCHEMA + SELECT with
+  `.\scripts\setup-workspace-access.ps1 -Environment prod -ReadOnlySchemas <schema>,virtus_landing.<schema>`
+  (a plain name is a `virtus_lakehouse` schema; `<catalog>.<schema>` for `virtus_landing`.
+  Pass the full list each time; the script adds and never revokes). Restricted schemas
+  get nothing. Never grant on the catalogs themselves: catalog grants inherit to every
+  schema.
 - **Network:** `remote_storage_accounts` in `envs/dev` and `envs/test` tfvars gives
-  classic compute private endpoints to `stdatalakeproduksouth`, and
-  `setup-serverless-ncc.ps1` adds NCC rules for serverless (approved on the prod lake).
+  classic compute private endpoints to `stdatalakeproduksouth` and `stlandingproduksouth`
+  (needed: once an account has private endpoints its name resolves to a `privatelink`
+  address, and the VNet's private DNS zone only has records for endpoints in that VNet).
+  `setup-serverless-ncc.ps1` adds NCC rules for serverless (approved on the prod accounts).
+- Running the prod access script, or Terraform for test/prod, needs a VIRTUS IP: the
+  state accounts allow only those. From elsewhere, add a temporary IP rule on
+  `sttfstatedp<env>uksouth` and remove it straight afterwards.
 
 ## What is deployed (test)
 

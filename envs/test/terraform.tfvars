@@ -48,7 +48,8 @@ tags = {
 }
 
 # Other environments' storage read privately from here: the prod lake, through
-# virtus_lakehouse (bound read-only to this workspace). Private endpoints in this VNet.
+# virtus_lakehouse and virtus_landing (bound read-only to this workspace). Private endpoints in this VNet.
 remote_storage_accounts = {
   stdatalakeproduksouth = "/subscriptions/3e1c8207-886d-46d7-8fbb-eeafede0aa31/resourceGroups/rg-central-prod-uksouth/providers/Microsoft.Storage/storageAccounts/stdatalakeproduksouth"
+  stlandingproduksouth  = "/subscriptions/3e1c8207-886d-46d7-8fbb-eeafede0aa31/resourceGroups/rg-central-prod-uksouth/providers/Microsoft.Storage/storageAccounts/stlandingproduksouth"
 }
