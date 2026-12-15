@@ -173,15 +173,16 @@ CREATE TABLE virtus_lakehouse_dev.<schema>.<table>
 Don't use the `_managed/` folder for external tables: Unity Catalog doesn't allow
 external tables inside managed storage.
 
-**Exception: Zerobus Ingest.** It only writes to managed tables and can't write to
-storage secured through a private endpoint. Its target tables therefore go in
+**Exception: Zerobus Ingest.** It only writes to managed tables. Its target tables go in
 `virtus_landing_<env>`, whose storage is the separate landing account
 `stlanding<env><location>`, and pipelines copy the data on into the lakehouse.
 This means the data lake's firewall never has to be opened. The landing account
 has the same hardening as the lake (Entra ID only, no shared keys). Its firewall
-default is `landing_network_default_action`: `Allow` in dev for now, because
-Zerobus needs it, until Databricks confirms another way in (for example a network
-security perimeter). Keep only Zerobus tables there.
+default is `landing_network_default_action`: `Deny` in dev since 15 December 2026,
+because Databricks now sends dev's Zerobus writes through the workspace's NCC private
+endpoints (tested 15 December 2026: all writes private, none refused). Test and prod
+stay `Allow` until Databricks enables the same for those workspaces; then switch them
+to `Deny` the same way. Keep only Zerobus tables there.
 For each feed: create the target table first, then grant its ingest service
 principal USE CATALOG, USE SCHEMA, SELECT and MODIFY on that table only.
 

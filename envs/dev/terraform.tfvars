@@ -35,11 +35,11 @@ databricks_enhanced_security = {
   automatic_cluster_update     = true
 }
 
-# Zerobus landing storage (stlanding<env><location>): open to any network for now,
-# because Zerobus Ingest can't use private endpoints. Entra ID sign-in is still
-# required. Switch to "Deny" once Databricks confirms another way in (e.g. a
-# network security perimeter); the main lake stays "Deny" regardless.
-landing_network_default_action = "Allow"
+# Zerobus landing storage (stlanding<env><location>): "Deny" (VIRTUS IPs only) since
+# 15 Dec 2026. In dev, Databricks routes Zerobus writes through the NCC private
+# endpoints (set up by Databricks for the dev workspace; tested 15 Dec 2026), so the
+# firewall can stay closed. Back to "Allow" if Zerobus writes fail.
+landing_network_default_action = "Deny"
 
 tags = {
   company = "VIRTUS"
