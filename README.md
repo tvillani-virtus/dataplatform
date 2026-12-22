@@ -124,7 +124,7 @@ same rights as in dev.
 | Item | Test |
 |---|---|
 | State | `rg-tfstate-test-uksouth` / `sttfstatedptestuksouth` (`bootstrap/test`) |
-| Platform | `rg-central-test-uksouth` (`envs/test`, 49 resources): `vnet-central-test-uksouth`, `stdatalaketestuksouth`, `stlandingtestuksouth` (firewall Allow, like dev, for Zerobus), `kv-central-test-uksouth`, `dbac-central-test-uksouth` |
+| Platform | `rg-central-test-uksouth` (`envs/test`, 49 resources): `vnet-central-test-uksouth`, `stdatalaketestuksouth`, `stlandingtestuksouth` (firewall Deny since 22 Dec 2026, Zerobus via the NCC private endpoints), `kv-central-test-uksouth`, `dbac-central-test-uksouth` |
 | Workspace | `dbw-central-test-uksouth`, ID 7405607235512502, https://adb-7405607235512502.2.azuredatabricks.net. Compliance security profile (standard None), enhanced security monitoring, automatic cluster update. Geography enforcement for designated services: disabled |
 | Serverless | NCC `ncc-central-test-uksouth` (ac408361-550f-497b-877a-748d71d7a3c6): dfs + blob private endpoints to the lake and landing account |
 | Unity Catalog | `sc_lakehouse_test`, `el_lakehouse_test` + `virtus_lakehouse_test` (default catalog), `el_landing_test` + `virtus_landing_test`; all bound to the test workspace only. No AI catalog (prod only) |
@@ -180,9 +180,11 @@ This means the data lake's firewall never has to be opened. The landing account
 has the same hardening as the lake (Entra ID only, no shared keys). Its firewall
 default is `landing_network_default_action`: `Deny` in dev since 15 December 2026,
 because Databricks now sends dev's Zerobus writes through the workspace's NCC private
-endpoints (tested 15 December 2026: all writes private, none refused). Test and prod
-stay `Allow` until Databricks enables the same for those workspaces; then switch them
-to `Deny` the same way. Keep only Zerobus tables there.
+endpoints (tested 15 December 2026: all writes private, none refused). Test is `Deny`
+since 22 December 2026 (Databricks enabled the same for test and prod; the test write
+check waits for `sp-databricks-test-uksouth` to be enabled in Entra ID, where IT keeps
+test and prod identities disabled until needed). Prod stays `Allow` until Databricks
+confirms it for production; then switch it to `Deny` the same way. Keep only Zerobus tables there.
 For each feed: create the target table first, then grant its ingest service
 principal USE CATALOG, USE SCHEMA, SELECT and MODIFY on that table only.
 
