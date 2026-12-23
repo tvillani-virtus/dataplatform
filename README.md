@@ -181,10 +181,10 @@ has the same hardening as the lake (Entra ID only, no shared keys). Its firewall
 default is `landing_network_default_action`: `Deny` in dev since 15 December 2026,
 because Databricks now sends dev's Zerobus writes through the workspace's NCC private
 endpoints (tested 15 December 2026: all writes private, none refused). Test is `Deny`
-since 22 December 2026 (Databricks enabled the same for test and prod; the test write
-check waits for `sp-databricks-test-uksouth` to be enabled in Entra ID, where IT keeps
-test and prod identities disabled until needed). Prod stays `Allow` until Databricks
-confirms it for production; then switch it to `Deny` the same way. Keep only Zerobus tables there.
+since 22 December 2026 (tested 23 December 2026: 60 of 60 rows written with the
+firewall closed). Prod stays `Allow` until Databricks confirms it for production; then
+switch it to `Deny` the same way. Note: IT keeps test and prod service principals
+disabled in Entra ID until they are needed; a disabled one gets no Databricks tokens. Keep only Zerobus tables there.
 For each feed: create the target table first, then grant its ingest service
 principal USE CATALOG, USE SCHEMA, SELECT and MODIFY on that table only.
 

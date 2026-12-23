@@ -38,8 +38,8 @@ databricks_enhanced_security = {
 
 # Zerobus landing storage (stlanding<env><location>): "Deny" (VIRTUS IPs only) since
 # 22 Dec 2026. Databricks routes Zerobus writes through the NCC private endpoints
-# (set up by Databricks for the test workspace on 22 Dec 2026; proven in dev,
-# test-workspace write check pending an enabled test service principal), so the
+# (set up by Databricks for the test workspace; tested 23 Dec 2026: 60 of 60 rows
+# written with the firewall closed), so the
 # firewall can stay closed. Back to "Allow" if Zerobus writes fail.
 landing_network_default_action = "Deny"
 
