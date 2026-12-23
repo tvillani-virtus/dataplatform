@@ -40,10 +40,13 @@ databricks_enhanced_security = {
 # period, even by an admin. Can't be switched off once on.
 key_vault_purge_protection = true
 
-# Zerobus landing storage: open to any network (Zerobus streams in prod and can't
-# use private endpoints), Entra ID sign-in only. Revisit with Databricks' answer
-# on a network security perimeter; the main lake stays "Deny" regardless.
-landing_network_default_action = "Allow"
+# Zerobus landing storage (stlanding<env><location>): "Deny" (VIRTUS IPs only) since
+# 23 Dec 2026. Databricks routes Zerobus writes through the NCC private endpoints
+# (set up by Databricks for the prod workspace; tested 23 Dec 2026: 60 of 60 rows
+# written with the firewall closed, all from private addresses), so the firewall
+# can stay closed.
+# Back to "Allow" if Zerobus writes fail.
+landing_network_default_action = "Deny"
 
 # AI catalog storage staiserviceproduksouth (gateway inference tables): the gateway
 # writes from Databricks serverless over the public endpoint, not through the NCC.

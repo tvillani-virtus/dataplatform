@@ -79,7 +79,7 @@ Catalog names are plain in prod. Not yet used for project data.
 | Item | Prod |
 |---|---|
 | State | `rg-tfstate-prod-uksouth` / `sttfstatedpproduksouth` (`bootstrap/prod`) |
-| Platform | `rg-central-prod-uksouth` (`envs/prod`, 62 resources): `vnet-central-prod-uksouth`, `stdatalakeproduksouth`, `stlandingproduksouth` (firewall Allow, for Zerobus), `staiserviceproduksouth` (AI catalog, firewall Deny + network security perimeter `nsp-central-prod-uksouth`, see Model serving below), `kv-central-prod-uksouth` (**purge protection on**), `dbac-central-prod-uksouth`, `log-central-prod-uksouth` (perimeter logs) |
+| Platform | `rg-central-prod-uksouth` (`envs/prod`, 62 resources): `vnet-central-prod-uksouth`, `stdatalakeproduksouth`, `stlandingproduksouth` (firewall Deny since 23 Dec 2026, Zerobus via the NCC private endpoints), `staiserviceproduksouth` (AI catalog, firewall Deny + network security perimeter `nsp-central-prod-uksouth`, see Model serving below), `kv-central-prod-uksouth` (**purge protection on**), `dbac-central-prod-uksouth`, `log-central-prod-uksouth` (perimeter logs) |
 | Workspace | `dbw-central-prod-uksouth`, ID 7405605053811178, https://adb-7405605053811178.18.azuredatabricks.net. Compliance security profile (standard None), enhanced security monitoring, automatic cluster update |
 | Serverless | NCC `ncc-central-prod-uksouth` (d429330f-71a5-4848-aeae-d336df9faab1): dfs + blob private endpoints to the lake, landing and AI accounts. Serverless Starter Warehouse a8acb1e7a781c6e7 |
 | Unity Catalog | `sc_lakehouse_prod`; `el_lakehouse_prod` + `virtus_lakehouse` (default catalog); `el_landing_prod` + `virtus_landing`; `el_ai_prod` + `virtus_ai_service` (schema `agents`). All bound to the prod workspace; `virtus_lakehouse` and `virtus_landing` also bound **read-only** to dev and test (below) |
@@ -182,8 +182,8 @@ default is `landing_network_default_action`: `Deny` in dev since 15 December 202
 because Databricks now sends dev's Zerobus writes through the workspace's NCC private
 endpoints (tested 15 December 2026: all writes private, none refused). Test is `Deny`
 since 22 December 2026 (tested 23 December 2026: 60 of 60 rows written with the
-firewall closed). Prod stays `Allow` until Databricks confirms it for production; then
-switch it to `Deny` the same way. Note: IT keeps test and prod service principals
+firewall closed). Prod is `Deny` since 23 December 2026 (tested the same day: 60 of 60
+rows written, every storage request from a private address). Note: IT keeps test and prod service principals
 disabled in Entra ID until they are needed; a disabled one gets no Databricks tokens. Keep only Zerobus tables there.
 For each feed: create the target table first, then grant its ingest service
 principal USE CATALOG, USE SCHEMA, SELECT and MODIFY on that table only.
